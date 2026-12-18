@@ -82,6 +82,11 @@ export const BAL = {
   hubRent: [25, 50, 100, 200],
   utilMult: [4, 10],
   groupRentMult: 2,         // unbebautes komplettes Viertel
+  partialRentMult: 1.5,     // 2 von 3 Straßen eines Viertels
+  tradeBase: 1.5,           // Handel: Verkaufspreis = Wert × (1,5
+  tradeCompletes: 0.8,      //   + 0,8, wenn es dem Käufer das Viertel komplettiert
+  tradeOwnerShare: 0.4,     //   + 0,4 je weiterer Straße des Verkäufers im Viertel)
+  npcTradeChance: 0.5,      // Chance je NPC-Zug, ein fehlendes Feld anzufragen
   mortgageRate: 0.5,
   unmortgageRate: 0.55,
   sellRate: 0.5,

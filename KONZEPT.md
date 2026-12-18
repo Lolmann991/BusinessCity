@@ -42,7 +42,9 @@ stateDiagram-v2
 | Situation | Optionen |
 |---|---|
 | Freies Grundstück | Kaufen oder verzichten. Der Dialog zeigt die Besitzurkunde und warnt, wenn ein Gegner das Feld zum Komplettieren braucht. |
-| Fremdes Feld ohne komplettes Viertel | Übernahmeangebot: für 160 % des Werts kaufen, das Geld geht an den Besitzer |
+| Fremdes Feld ohne komplettes Viertel | Übernahmeangebot beim Landen: für 160 % des Werts kaufen, das Geld geht an den Besitzer |
+| Handel (jederzeit im eigenen Zug) | Fremde Straßen abkaufen, solange ihr Viertel beim Besitzer nicht komplett ist. Preis = Wert × (1,5 + 0,8, falls es dir das Viertel komplettiert, + 0,4 je weiterer Straße des Verkäufers im Viertel) |
+| Kaufangebot eines Gegners | Annehmen oder ablehnen; der Dialog warnt, wenn der Gegner damit ein Viertel komplett hätte |
 | Einkommensteuer | Pauschale (200 × Stadtfaktor) oder 10 % des Vermögens |
 | Entscheidungskarten | z. B. Startup-Beteiligung (Risiko ×3), Gebäudeversicherung, Zwangsversteigerung (70 % des Preises) |
 | Zahlung nicht gedeckt | Häuser verkaufen (50 %) / Grundstücke beleihen, bis es reicht – oder Bankrott erklären |
@@ -73,7 +75,7 @@ Die Oberfläche macht daraus fliegende Geldscheine (2D: zwischen den Spielerkart
 |---|---|
 | Stadtfaktor | `m = 2,5^(Stadt − 1)` – gilt für alle Preise, Mieten, Gehälter, Steuern und Karten |
 | Grundmiete | `preis × (0,03 + 0,000175 × preis)` (z. B. 60 → 2, 400 → 40) |
-| Miete mit Bebauung | Grundmiete × [1, 5, 15, 45, 80, 125] für 0–4 Häuser / Hotel; unbebautes komplettes Viertel ×2 |
+| Miete mit Bebauung | Grundmiete × [1, 5, 15, 45, 80, 125] für 0–4 Häuser / Hotel; unbebautes komplettes Viertel ×2, 2 von 3 Straßen ×1,5 |
 | Logistik | 25 / 50 / 100 / 200 je nach Anzahl im Besitz |
 | Versorger | Augenzahl × 4 (einer) bzw. × 10 (beide) |
 | Hauskosten | 50 / 100 / 150 / 200 je Brettseite |
@@ -87,7 +89,12 @@ Reicht das Bargeld nicht, verkaufen Computergegner automatisch Häuser und belei
 Reicht auch das nicht, sind sie raus: Restgeld geht an den Gläubiger, **alle Grundstücke werden wieder frei** (ohne Häuser, ohne Hypothek) und können neu gekauft werden.
 Der Mensch entscheidet selbst, was verkauft oder beliehen wird, oder erklärt Bankrott.
 
-### 3.3 Aufholchance
+### 3.3 Handel gegen das Festfahren
+
+Ohne Handel war das Brett nach rund 25 Runden ausverkauft und die Viertel zersplittert: In Runde 30 besaßen **65 % der Spieler kein einziges komplettes Viertel**, konnten also nie bauen, während Gegner mit Hotels über 1.000 € Miete kassierten.
+Seit es Handel gibt (Spieler kaufen fehlende Straßen ab, NPCs fragen einmal pro Zug mit 50 % Chance nach dem fehlenden Feld für ein Viertel), sind es **30 %**.
+
+### 3.4 Aufholchance
 
 Wer hinten liegt, zieht öfter gute Karten: P(gut) = 0,3 + 0,35 × Rangposition + Glück (max. 85 %).
 Zwei Aufholkarten erscheinen nur für Abgeschlagene: *Förderprogramm* (15 % des Abstands zum Führenden) und *Solidaritätsabgabe* (6 % des Bargelds des Führenden).
@@ -175,11 +182,11 @@ Cremefarbene Felder mit schwarzen Linien, Farbbänder mit Haus-/Hotel-Symbolen, 
 
 | Stadt | Partielänge (Median / 90 %) | erster Bankrott (Median) | unbeendet / NaN |
 |---|---|---|---|
-| 1 | 55 / 74 Runden | Runde 45 | 0 / 0 |
-| 3 | 50 / 70 Runden | Runde 42 | 0 / 0 |
-| 5 | 48 / 65 Runden | Runde 41 | 0 / 0 |
+| 1 | 46 / 61 Runden | Runde 38 | 0 / 0 |
+| 3 | 44 / 60 Runden | Runde 36 | 0 / 0 |
+| 5 | 40 / 54 Runden | Runde 33 | 0 / 0 |
 
-Ohne Vorteile gewinnt die KI auf dem Platz des Menschen in Stadt 1 rund 27 %, in Stadt 5 rund 19 % (stärkere Gegner). Die Rebirth-Vorteile gleichen das aus.
+Ohne Vorteile gewinnt die KI auf dem Platz des Menschen in Stadt 1 rund 26 %, in Stadt 5 rund 15 % (stärkere Gegner). Die Rebirth-Vorteile gleichen das aus.
 
 ### 9.2 Ideen für später
-Auktionen beim Verzicht, Handel zwischen Spielern, Mehrspieler im selben Browser, Erfolge, Soundeffekte.
+Auktionen beim Verzicht, Tauschgeschäfte (Feld gegen Feld), Mehrspieler im selben Browser, Erfolge, Soundeffekte.

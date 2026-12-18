@@ -5,6 +5,7 @@ Ein Immobilien-Brettspiel im Browser nach klassischen Regeln, mit Rebirth-System
 - **Selbst spielen**: Du würfelst, kaufst, baust und beendest deinen Zug selbst – gegen 3 Computergegner
 - **Klassische Regeln**: komplette Viertel, gleichmäßiges Bauen (4 Häuser → Hotel), Hypotheken, Pasch, Finanzamt, Stadtfest-Topf
 - **Bankrott**: Wer nicht zahlen kann, fliegt raus – seine Grundstücke werden wieder frei und können gekauft werden
+- **Handel**: Fehlende Straßen von Gegnern abkaufen; Gegner machen dir Kaufangebote
 - **Entscheidungen**: Kaufen oder verzichten, Steuer pauschal oder 10 %, Übernahmeangebote, Entscheidungskarten, Häuser verkaufen oder beleihen, Kaution oder Pasch versuchen
 - **Rebirth**: Bist du als Letzte*r übrig, ziehst du in eine größere Stadt – gleiches Brett, Preise ×2,5 pro Stufe, stärkere Gegner
 - **Rebirth-Punkte** für dauerhafte Vorteile im NG+ (Startkapital, Gehalt, Mietrecht, Freikarten, Erbe …)

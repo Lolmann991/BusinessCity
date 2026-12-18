@@ -181,7 +181,12 @@ export class Game {
     let r;
     if (f.type === 'street') {
       r = this.baseRent(fi) * BAL.levelMult[level];
-      if (level === 0 && this.ownsGroup(owner, f.group)) r *= BAL.groupRentMult;
+      if (level === 0) {
+        const size = GROUP_FIELDS[f.group].length;
+        const n = this.countOwned(owner, f.group);
+        if (n === size) r *= BAL.groupRentMult;
+        else if (size > 2 && n === size - 1) r *= BAL.partialRentMult;
+      }
     } else if (f.type === 'hub') {
       r = BAL.hubRent[Math.max(1, this.countOwned(owner, 'hub')) - 1];
     } else {
@@ -652,6 +657,9 @@ export class Game {
       else this.log(`${this.P[pi].name} verzichtet auf ${FIELDS[pd.fi].name}.`, pi);
     } else if (pd.type === 'takeover') {
       if (choice === 'takeover') this.takeover(pi, pd.fi);
+    } else if (pd.type === 'offer') {
+      if (choice === 'accept') this.buyFrom(pd.fi, pd.buyer, pd.price);
+      else this.log(`${this.P[pi].name} lehnt das Angebot von ${this.P[pd.buyer].name} für ${FIELDS[pd.fi].name} ab.`, pi);
     } else if (pd.type === 'tax') {
       const amt = choice === 'pct' ? pd.pct : pd.fixed;
       this.log(`${this.P[pi].name} zahlt ${money(amt)} Einkommensteuer (${choice === 'pct' ? '10 %' : 'Pauschale'}).`, pi, 'bad');
@@ -695,10 +703,70 @@ export class Game {
     if (old < 0 || old === pi || this.isProtected(fi) || p.cash < price) return false;
     this.transfer(pi, old, price, 'Übernahme');
     pr.owner = pi;
-    pr.mortgaged = false;
     p.stats.takeovers++;
     this.log(`🤝 ${p.name} übernimmt ${FIELDS[fi].name} von ${this.P[old].name} für ${money(price)}.`, pi, 'takeover');
     this.emit('takeover', { pi, fi, old });
+    return true;
+  }
+
+  // ---------- Handel ----------
+  // Fremde Felder sind handelbar, solange ihr Viertel beim Besitzer nicht komplett ist
+  canTrade(fi, buyer) {
+    const pr = this.s.props[fi];
+    return !!pr && pr.owner >= 0 && pr.owner !== buyer && !this.P[buyer].bankrupt
+      && !this.P[pr.owner].bankrupt && !this.isProtected(fi) && this.s.phase !== 'over';
+  }
+
+  completesFor(fi, pi) {
+    const grp = FIELDS[fi].group;
+    return this.countOwned(pi, grp) === GROUP_FIELDS[grp].length - 1;
+  }
+
+  askPrice(fi, buyer) {
+    const pr = this.s.props[fi];
+    let f = BAL.tradeBase;
+    if (this.completesFor(fi, buyer)) f += BAL.tradeCompletes;
+    f += BAL.tradeOwnerShare * Math.max(0, this.countOwned(pr.owner, FIELDS[fi].group) - 1);
+    return Math.round(this.propValue(fi) * f);
+  }
+
+  // Kann der Mensch gerade handeln? (eigener Zug, keine offene Entscheidung)
+  canHumanTrade() {
+    return this.isHumanTurn() && !this.s.pending && (this.s.phase === 'roll' || this.s.phase === 'end');
+  }
+
+  buyFrom(fi, buyer, price = this.askPrice(fi, buyer)) {
+    if (!this.canTrade(fi, buyer) || this.P[buyer].cash < price) return false;
+    const pr = this.s.props[fi];
+    const old = pr.owner;
+    const p = this.P[buyer];
+    this.transfer(buyer, old, price, 'Handel');
+    pr.owner = buyer;
+    p.stats.takeovers++;
+    this.log(`🤝 ${p.name} kauft ${FIELDS[fi].name} von ${this.P[old].name} für ${money(price)}.`, buyer, 'takeover');
+    this.emit('takeover', { pi: buyer, fi, old, trade: true });
+    if (FIELDS[fi].type === 'street' && this.ownsGroup(buyer, FIELDS[fi].group)) {
+      this.log(`⭐ ${p.name} besitzt jetzt das ganze Viertel – hier darf gebaut werden!`, buyer, 'good');
+    }
+    return true;
+  }
+
+  // NPC fragt einmal pro Zug nach einem Feld, das ihm ein Viertel komplettiert
+  npcTrade(pi) {
+    const s = this.s;
+    const key = `${s.round}:${pi}`;
+    if (s.tradeKey === key) return false;
+    s.tradeKey = key;
+    const t = AI.proposeTrade(this, pi);
+    if (!t) return false;
+    const seller = this.P[t.seller];
+    if (seller.human && !this.silent) {
+      s.pending = { type: 'offer', pi: t.seller, buyer: pi, fi: t.fi, price: t.price };
+      this.emit('pending', s.pending);
+      return true;
+    }
+    if (AI.acceptOffer(this, t.seller, t.fi, t.price, pi)) this.buyFrom(t.fi, pi, t.price);
+    else this.log(`${seller.name} lehnt ${money(t.price)} von ${this.P[pi].name} für ${FIELDS[t.fi].name} ab.`, t.seller);
     return true;
   }
 
@@ -783,6 +851,7 @@ export class Game {
       return true;
     }
     if (s.phase === 'end') {
+      if (this.npcTrade(pi)) return true;
       AI.manage(this, pi);
       this.endTurn();
       return true;
