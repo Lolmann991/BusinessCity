@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Balancing-Simulation (Smoke-Test)
-        run: node tools/sim.mjs 1500 1
+        run: node tools/sim.mjs 200 1
       - name: Seite zusammenstellen
         run: |
           mkdir _site

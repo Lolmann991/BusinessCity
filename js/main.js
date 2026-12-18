@@ -1,9 +1,10 @@
-// BusinessCity – Spielschleife, Speichern/Laden, Offline-Fortschritt
+// BusinessCity – Spielablauf, Speichern/Laden, Offline-Einnahmen, Rebirth
 import { Game, newState, newMeta, defaultSettings, offlineHours, turnMs } from './game.js';
+import { BAL } from './config.js';
 import { UI } from './ui.js';
 
-const SAVE_KEY = 'businesscity-save-v1';
-const OFFLINE_THRESHOLD = 30000; // ab 30 s Abwesenheit wird simuliert
+const SAVE_KEY = 'businesscity-save-v2';
+const OFFLINE_MIN = 60000; // ab 1 Minute Abwesenheit gibt es Offline-Mieten
 
 class App {
   constructor() {
@@ -12,37 +13,56 @@ class App {
     this.offlineRunning = false;
     this.acc = 0;
     this.lastWall = Date.now();
+    this.uiQueue = [];
+    this.endSince = 0;
     this.ui = new UI(this);
     const loaded = this.load();
-    this.setGame(loaded || new Game(newState(newMeta(), defaultSettings())));
-    if (!loaded) setTimeout(() => this.ui.showHelp(), 300);
-    else this.catchUp(Date.now() - (this.game.s.lastTick || Date.now()));
-
+    if (loaded) {
+      this.setGame(loaded);
+      this.catchUp(Date.now() - (loaded.s.lastTick || Date.now()));
+    } else {
+      this.setGame(new Game(newState(newMeta(), defaultSettings())));
+      setTimeout(() => this.ui.showCharacterPicker('🎭 Wähle deinen Charakter', (id) => {
+        const meta = this.game.s.meta;
+        meta.character = id;
+        meta.picked = true;
+        this.setGame(new Game(newState(meta, this.game.s.settings)));
+        this.save();
+        this.ui.showHelp();
+      }, '<p>Jede*r Spieler*in sitzt an einer Seite des Bretts. Deine Gegner werden zufällig gewählt.</p>'), 300);
+    }
     setInterval(() => this.tick(), 50);
     setInterval(() => this.save(), 10000);
     window.addEventListener('beforeunload', () => this.save());
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.save();
-    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
   }
 
   setGame(game) {
     this.game = game;
     this.acc = 0;
     this.holdUntil = 0;
+    this.uiQueue = [];
     this.ui.attach(game);
     this.ui.applyView();
+    const s = game.s;
+    if (s.phase === 'over') this.queueUI(() => this.ui.showOver(), 400);
+    else if (s.pending && s.pending.pi === 0) this.queueUI(() => this.ui.showPending(s.pending), 400);
   }
 
-  // Kurze Spielpause für Kamerafahrten (z. B. gezogene Karte)
+  // Kurze Spielpause für Kamerafahrten und Animationen
   hold(ms) {
     if (!ms || this.game.silent) return;
     this.holdUntil = Math.max(this.holdUntil || 0, Date.now() + ms);
   }
 
-  turnMs(speed = this.game.s.settings.speed) {
-    return turnMs(this.game.s.meta, speed);
+  isHolding() { return Date.now() < (this.holdUntil || 0); }
+
+  // Dialoge erst zeigen, wenn Animationen/Kamerafahrten durch sind
+  queueUI(fn, delay = 0) {
+    this.uiQueue.push({ fn, at: Date.now() + delay });
   }
+
+  turnMs() { return turnMs(this.game.s.settings.speed); }
 
   // ---------- Schleife ----------
   tick() {
@@ -51,49 +71,65 @@ class App {
     this.lastWall = now;
     const g = this.game;
     if (this.offlineRunning) return;
-    if (dt > OFFLINE_THRESHOLD) {
-      this.catchUp(dt);
-      return;
+    if (dt > OFFLINE_MIN) this.catchUp(dt);
+    const holding = this.isHolding();
+    if (!holding && this.uiQueue.length) {
+      const ready = this.uiQueue.filter((q) => now >= q.at);
+      this.uiQueue = this.uiQueue.filter((q) => now < q.at);
+      ready.forEach((q) => q.fn());
     }
-    const holding = now < (this.holdUntil || 0);
-    if (holding) this.acc = 0;
-    if (!this.paused && !g.s.pending && !holding) {
-      const humanWaits = g.isHumanTurn() && !g.s.settings.autoRoll;
-      if (humanWaits) {
+    const s = g.s;
+    if (s.phase !== 'over' && !s.pending) {
+      if (g.cur.human) {
         this.acc = 0;
-      } else {
-        this.acc += dt;
-        const tm = this.turnMs();
-        let steps = 0;
-        while (this.acc >= tm && steps < 25 && !g.s.pending && Date.now() >= (this.holdUntil || 0)) {
-          if (g.isHumanTurn() && !g.s.settings.autoRoll) { this.acc = 0; break; }
-          g.step();
-          this.acc -= tm;
-          steps++;
+        if (s.phase === 'end' && s.settings.autoEnd && !this.ui.isModalOpen() && !holding) {
+          if (!this.endSince) this.endSince = now;
+          else if (now - this.endSince > 3000) { this.endSince = 0; g.endTurn(); }
+        } else this.endSince = 0;
+      } else if (!this.paused && !holding) {
+        this.acc += Math.min(dt, 1000);
+        if (this.acc >= this.turnMs()) {
+          this.acc = 0;
+          g.npcAct();
         }
-        if (steps >= 25) this.acc = 0;
       }
     }
-    g.s.lastTick = now;
-    if (g.s.cityMaxed && !this.maxNotified) {
-      this.maxNotified = true;
-      this.ui.toast('🌌 Diese Stadt hat ihre Grenze erreicht. Gründe eine neue Stadt im Tab „Aufstieg“!', 'good', 8000);
-    }
+    s.lastTick = now;
     this.ui.render();
   }
 
-  manualRoll() {
+  // ---------- Aktionen des Spielers ----------
+  action(act) {
     const g = this.game;
-    if (this.paused || this.offlineRunning || g.s.pending || !g.isHumanTurn() || Date.now() < (this.holdUntil || 0)) return;
-    g.step();
-    this.acc = 0;
+    if (this.offlineRunning) return;
+    if (act === 'over') { this.ui.showOver(); return; }
+    if (act === 'pending') { if (g.s.pending) this.ui.showPending(g.s.pending); return; }
+    if (!g.isHumanTurn() || g.s.pending) return;
+    if (act === 'roll') {
+      if (this.isHolding()) return;
+      g.roll();
+    } else if (act === 'jailpay') g.jailPay(0);
+    else if (act === 'jailcard') g.jailCard(0);
+    else if (act === 'end') {
+      if (this.isHolding()) return;
+      g.endTurn();
+      this.acc = this.turnMs() * 0.5;
+    }
     this.ui.render(true);
   }
 
-  resolvePending(accept) {
-    this.game.resolvePending(accept);
+  primaryAction() {
+    const g = this.game;
+    if (!g.isHumanTurn() || g.s.pending) return;
+    if (g.s.phase === 'roll') this.action('roll');
+    else if (g.s.phase === 'end') this.action('end');
+  }
+
+  resolve(choice) {
+    this.game.resolve(choice);
     this.acc = 0;
     this.ui.render(true);
+    this.save();
   }
 
   togglePause() {
@@ -101,66 +137,55 @@ class App {
     this.acc = 0;
   }
 
-  // ---------- Offline ----------
+  // ---------- Offline-Einnahmen ----------
   catchUp(elapsed) {
     const g = this.game;
-    if (elapsed < OFFLINE_THRESHOLD) return;
+    if (elapsed < OFFLINE_MIN || g.s.phase === 'over' || g.P[0].bankrupt) return;
     const cap = offlineHours(g.s.meta) * 3600 * 1000;
     const used = Math.min(elapsed, cap);
-    const roundMs = turnMs(g.s.meta, 1) * g.P.length;
-    const rounds = Math.floor(used / roundMs);
-    if (rounds < 1) return;
-    if (g.s.pending) g.resolvePending(true);
-
-    const sum = {
-      elapsed, used, capped: elapsed > cap, rounds,
-      nwBefore: g.netWorth(0), rankBefore: g.rankOf(0), eras: 0,
-    };
-    this.offlineRunning = true;
-    g.silent = true;
-    g.summary = sum;
-    let done = 0;
-    const chunk = () => {
-      const n = Math.min(40, rounds - done);
-      g.simulateRounds(n);
-      done += n;
-      if (done < rounds) {
-        this.ui.showProgress(`Simuliere ${rounds.toLocaleString('de-DE')} verpasste Runden …`, done / rounds);
-        setTimeout(chunk, 0);
-      } else {
-        g.silent = false;
-        g.summary = null;
-        sum.nwAfter = g.netWorth(0);
-        sum.rankAfter = g.rankOf(0);
-        g.log(`🌙 Offline-Fortschritt: ${rounds.toLocaleString('de-DE')} Runden simuliert.`, -1, 'era');
-        this.offlineRunning = false;
-        this.lastWall = Date.now();
-        this.acc = 0;
-        this.ui.sig = {};
-        this.ui.placeAllTokens();
-        this.ui.render(true);
-        this.ui.showOffline(sum);
-        this.save();
-      }
-    };
-    chunk();
+    const perHour = g.offlinePerHour(0);
+    const amount = Math.round(perHour * used / 3600000);
+    if (amount <= 0) return;
+    g.gain(0, amount, 'Offline-Mieten');
+    g.log(`🌙 Offline-Mieten: +${amount.toLocaleString('de-DE')} € eingesammelt.`, 0, 'good');
+    this.queueUI(() => this.ui.showOffline({ elapsed, used, capped: elapsed > cap, amount, perHour }), 500);
+    this.save();
   }
 
-  // ---------- Prestige ----------
-  prestige() {
+  // ---------- Rebirth ----------
+  rebirth() {
     const g = this.game;
-    if (!g.canPrestige()) return;
-    const gain = g.prestigeGain();
+    if (g.s.phase !== 'over' || g.s.result !== 'win') return;
     const meta = g.s.meta;
-    meta.stars += gain;
-    meta.lifetimeStars += gain;
-    meta.cities++;
-    meta.stats.prestiges++;
-    const next = new Game(newState(meta, g.s.settings));
-    this.maxNotified = false;
-    this.setGame(next);
+    const gain = g.rebirthGain().total;
+    meta.rp += gain;
+    meta.totalRP += gain;
+    meta.wins++;
+    meta.level++;
+    meta.bestLevel = Math.max(meta.bestLevel, meta.level);
+    // Zwischenstand sichern, falls die Seite während der Auswahl geschlossen wird
+    this.setGame(new Game(newState(meta, g.s.settings)));
     this.save();
-    this.ui.toast(`🌆 Willkommen in <b>${next.s.cityName}</b>! +${gain} ⭐`, 'good', 6000);
+    this.ui.showCharacterPicker(`🚀 Rebirth: Willkommen in ${this.game.s.cityName}!`, (id) => {
+      meta.character = id;
+      this.setGame(new Game(newState(meta, this.game.s.settings)));
+      this.save();
+      this.ui.toast(`🌆 <b>${this.game.s.cityName}</b>: Preise ×${this.game.s.mult.toLocaleString('de-DE')}. +${gain} RP – gib sie im Tab „Aufstieg“ aus!`, 'good', 7000);
+      this.ui.selectTab('prestige');
+    }, `<p>+${gain} RP erhalten. Alle Preise sind jetzt <b>×${BAL.cityGrowth.toLocaleString('de-DE')}</b> höher. Möchtest du deinen Charakter wechseln?</p>`);
+  }
+
+  retry() {
+    const g = this.game;
+    if (g.s.phase !== 'over') return;
+    const meta = g.s.meta;
+    const c = g.consolationGain();
+    meta.rp += c;
+    meta.totalRP += c;
+    meta.losses++;
+    this.setGame(new Game(newState(meta, g.s.settings)));
+    this.save();
+    this.ui.toast(`🔁 Neuer Versuch in <b>${this.game.s.cityName}</b>.${c ? ` +${c} RP` : ''}`, 'good', 5000);
   }
 
   // ---------- Speichern ----------
@@ -186,13 +211,10 @@ class App {
   }
 
   fromState(st) {
-    if (!st || !st.players || !st.meta) throw new Error('Ungültiger Spielstand');
+    if (!st || st.v !== 2 || !st.players || !st.meta) throw new Error('Ungültiger Spielstand');
     st.settings = { ...defaultSettings(), ...st.settings };
     st.meta = { ...newMeta(), ...st.meta };
-    st.meta.stats = { ...newMeta().stats, ...st.meta.stats };
-    const g = new Game(st);
-    if (st.pending) g.resolvePending(false); // offene Entscheidung beim Laden ablehnen, Zug läuft weiter
-    return g;
+    return new Game(st);
   }
 
   exportSave() {
@@ -217,7 +239,13 @@ class App {
     localStorage.removeItem(SAVE_KEY);
     this.setGame(new Game(newState(newMeta(), defaultSettings())));
     this.save();
-    this.ui.toast('Neues Spiel gestartet.');
+    this.ui.showCharacterPicker('🎭 Wähle deinen Charakter', (id) => {
+      const meta = this.game.s.meta;
+      meta.character = id;
+      meta.picked = true;
+      this.setGame(new Game(newState(meta, this.game.s.settings)));
+      this.save();
+    });
   }
 }
 
