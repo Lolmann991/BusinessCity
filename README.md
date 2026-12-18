@@ -12,7 +12,8 @@ Ein Immobilien-Brettspiel im Browser nach klassischen Regeln, mit Rebirth-System
 - **Idle**: Während du weg bist, sammelt deine Hausverwaltung Mieten ein
 - **Charaktere**: 8 auswählbare Figuren; jede*r Spieler*in sitzt als 3D-Charakter an einer Brettseite und reagiert auf Gewinne, Verluste und Bankrott
 - **Geldfluss**: Geldscheine fliegen zwischen Spielern, Bank und Topf, Beträge schweben über den Köpfen
-- **3D-Spielbrett** (Three.js) mit Häusern, Hotels, Würfeln, Karten und Kamerafahrten; 2D-Ansicht als Alternative
+- **Spieltisch-Ansicht**: Vor jedem Spieler liegen Bargeld, Vermögen und alle Grundstücke als Besitzkarten (nach Vierteln gefächert); Menüs klappen nur bei Bedarf aus
+- **3D-Spieltisch** (Three.js) mit Holztisch, Chefsesseln, Charakteren, Häusern, Hotels, Würfeln, Karten und Kamerafahrten; 2D-Ansicht als Alternative
 
 Konzept, Regeln, Formeln und Umsetzungsplan stehen in **[KONZEPT.md](KONZEPT.md)**.
 
@@ -48,8 +49,9 @@ Alle Balancing-Werte stehen in `js/config.js` (`BAL`).
 | `js/game.js` | Spiel-Engine als Zustandsautomat ohne DOM (auch in Node lauffähig) |
 | `js/cards.js` | Chance- und Stadtereignis-Karten, gewichtetes Ziehen |
 | `js/ai.js` | Entscheidungen der Computergegner |
-| `js/ui.js` | Darstellung (2D-Brett, Panels, Dialoge, Geldfluss) |
-| `js/board3d.js` | 3D-Brett, Charaktere, Häuser, Geldscheine, Würfel, Karten, Kameraregie |
-| `js/vendor/` | Three.js 0.187 (minifiziert, MIT-Lizenz) |
+| `js/ui.js` | Darstellung (2D-Brett, Spielerplätze, Menü-Schublade, Dialoge, Geldfluss) |
+| `js/board3d.js` | 3D-Spieltisch, Charaktere, Häuser, Besitzkarten, Geldscheine, Würfel, Karten, Kameraregie |
+| `js/vendor/` | Three.js 0.187 mit OrbitControls, RoundedBoxGeometry und RoomEnvironment (MIT-Lizenz) |
+| `fonts/` | Inter und Fraunces, lokal eingebunden (SIL Open Font License) |
 | `js/main.js` | Spielablauf, Speichern, Offline-Einnahmen, Rebirth |
 | `tools/sim.mjs` | Headless-Simulation fürs Balancing |

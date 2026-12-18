@@ -170,7 +170,7 @@ class App {
       meta.character = id;
       this.setGame(new Game(newState(meta, this.game.s.settings)));
       this.save();
-      this.ui.toast(`🌆 <b>${this.game.s.cityName}</b>: Preise ×${this.game.s.mult.toLocaleString('de-DE')}. +${gain} RP – gib sie im Tab „Aufstieg“ aus!`, 'good', 7000);
+      this.ui.toast(`🌆 <b>${this.game.s.cityName}</b>: Preise ×${this.game.s.mult.toLocaleString('de-DE')}. +${gain} RP – gib sie unter 🚀 Aufstieg aus!`, 'good', 7000);
       this.ui.selectTab('prestige');
     }, `<p>+${gain} RP erhalten. Alle Preise sind jetzt <b>×${BAL.cityGrowth.toLocaleString('de-DE')}</b> höher. Möchtest du deinen Charakter wechseln?</p>`);
   }

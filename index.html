@@ -2,86 +2,111 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d131b">
   <title>BusinessCity – Das Immobilien-Brettspiel mit Rebirth</title>
   <meta name="description" content="Würfeln, kaufen, bauen, die Konkurrenz in den Bankrott treiben – und in immer größeren Städten neu anfangen.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙️</text></svg>">
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="logo">🏙️ Business<span>City</span></div>
-    <div class="topinfo">
-      <span id="topCity" title="Aktuelle Stadt"></span>
-      <span id="topStars" class="stars" title="Rebirth-Punkte"></span>
-    </div>
-  </header>
+  <main class="table" id="table">
+    <!-- Ecke oben links: Marke & Stadt -->
+    <header class="corner brandbox">
+      <div class="logo">Business<b>City</b></div>
+      <div class="cityinfo"><span id="topCity"></span><span id="topStars" class="rp" title="Rebirth-Punkte"></span></div>
+    </header>
 
-  <main class="layout">
-    <section class="board-wrap">
+    <!-- Ecke oben rechts: Menü & Steuerung -->
+    <nav class="corner tools" aria-label="Menü">
+      <div class="iconrow">
+        <button class="ib" data-open="props" title="Besitz verwalten &amp; handeln">🏠</button>
+        <button class="ib" data-open="prestige" title="Aufstieg &amp; Rebirth-Vorteile">🚀</button>
+        <button class="ib" data-open="stats" title="Statistik">📈</button>
+        <button class="ib" data-open="log" title="Protokoll">📜</button>
+        <button class="ib" data-open="options" title="Einstellungen &amp; Spielstand">⚙️</button>
+      </div>
+      <div class="iconrow">
+        <button class="pill" id="btnView" title="Zwischen 3D- und 2D-Ansicht wechseln">3D</button>
+        <div class="seg" id="speedBtns" title="Tempo der Computergegner">
+          <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button>
+        </div>
+        <button class="ib sm" id="btnPause" title="Gegner pausieren">⏸</button>
+      </div>
+      <div class="iconrow hud3d-cam">
+        <button class="ib sm" data-cam="cine" title="Automatische Kamerafahrten zu Würfen, Karten, Käufen und Bankrotten">🎥</button>
+        <button class="ib sm" data-cam="left" title="Brett nach links drehen">⟲</button>
+        <button class="ib sm" data-cam="right" title="Brett nach rechts drehen">⟳</button>
+        <button class="ib sm" data-cam="top" title="Draufsicht">⬇</button>
+        <button class="ib sm" data-cam="overview" title="Übersicht">◎</button>
+      </div>
+    </nav>
+
+    <!-- Spielerplätze: 0 unten (du), 1 links, 2 oben, 3 rechts -->
+    <section class="seat s-top" id="seat2"></section>
+    <section class="seat s-left" id="seat1"></section>
+    <section class="seat s-right" id="seat3"></section>
+    <section class="seat s-bottom" id="seat0"></section>
+
+    <!-- Ecke unten links: Ereignisse -->
+    <aside class="corner tickerbox" title="Letzte Ereignisse – alle im Protokoll"><div class="ticker" id="ticker"></div></aside>
+
+    <!-- Ecke unten rechts: Wirtschaft -->
+    <aside class="corner econbox">
+      <div><span>Runde</span><b id="roundNo">1</b></div>
+      <div title="Mietspiegel: ab Runde 25 steigen alle Mieten jede Runde um 4 %"><span>Mietspiegel</span><b id="econIdx">×1</b></div>
+      <div title="Stadtfest-Topf: Steuern und Strafen landen hier. Wer auf dem Stadtfest landet, gewinnt ihn."><span>Stadtfest-Topf</span><b id="potVal">0</b></div>
+    </aside>
+
+    <!-- Spielfeld -->
+    <section class="stage" id="stage">
       <div id="board" class="board">
         <div class="center" id="center">
           <div class="brand"><span class="ribbon">Business<b>City</b></span></div>
           <div class="cityline"><span id="cityName"></span> · <b id="eraName"></b></div>
-          <div class="econline">
-            <span title="Spielrunde">Runde <b id="roundNo">1</b></span>
-            <span title="Mietspiegel: ab Runde 25 steigen alle Mieten jede Runde um 4 %">Mietspiegel <b id="econIdx">×1</b></span>
-            <span title="Stadtfest-Topf: Steuern und Strafen landen hier. Wer auf dem Stadtfest landet, gewinnt ihn.">🎡 <b id="potVal">0</b></span>
-          </div>
           <div class="dice-row">
             <div class="die" id="die1"></div>
             <div class="die" id="die2"></div>
           </div>
           <div class="turninfo" id="turnInfo"></div>
           <div class="controls" id="actions"></div>
-          <div class="speed" id="speedBtns" title="Tempo der Computergegner">
-            <span class="muted">Gegner:</span>
-            <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="4">4×</button>
-            <button id="btnPause" title="Gegner pausieren">⏸️</button>
-          </div>
           <div class="cardview" id="cardView"></div>
-          <div class="ticker" id="ticker"></div>
         </div>
         <div id="tokens" class="tokens"></div>
       </div>
       <div id="stage3d" class="stage3d hidden">
-        <div class="hud3d-cam">
-          <button class="btn small" data-cam="cine" title="Automatische Kamerafahrten zu Würfen, Karten, Käufen und Bankrotten">🎥 Regie</button>
-          <button class="btn small" data-cam="left" title="Brett nach links drehen">⟲</button>
-          <button class="btn small" data-cam="right" title="Brett nach rechts drehen">⟳</button>
-          <button class="btn small" data-cam="top" title="Draufsicht">⬇</button>
-          <button class="btn small" data-cam="overview" title="Übersicht">🗺️</button>
-        </div>
-        <div class="hud3d-hint" id="hint3d">🖱️ Ziehen: drehen · Scrollen: zoomen · Rechtsklick: verschieben · Feld anklicken: Details</div>
+        <div class="hud3d-hint" id="hint3d">Ziehen: drehen · Scrollen: zoomen · Rechtsklick: verschieben · Feld anklicken: Details</div>
         <div id="hud3d" class="hud3d"></div>
       </div>
-      <div class="viewswitch">
-        <button class="btn small" id="btnView" title="Zwischen 3D- und 2D-Ansicht wechseln">🧊 3D</button>
-      </div>
     </section>
+  </main>
 
-    <aside class="side">
-      <div id="players" class="players"></div>
+  <!-- Ausklappbares Menü -->
+  <div id="drawerShade" class="shade hidden"></div>
+  <aside id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
       <nav class="tabs" id="tabs">
-        <button data-tab="props" class="active">🏠 Besitz</button>
-        <button data-tab="prestige">🚀 Aufstieg</button>
-        <button data-tab="stats">📈 Statistik</button>
-        <button data-tab="log">📜 Protokoll</button>
+        <button data-tab="props" class="active">Besitz</button>
+        <button data-tab="prestige">Aufstieg</button>
+        <button data-tab="stats">Statistik</button>
+        <button data-tab="log">Protokoll</button>
         <button data-tab="options">⚙️</button>
       </nav>
-      <div class="tabbody">
-        <div class="tab active" id="tab-props"></div>
-        <div class="tab" id="tab-prestige"></div>
-        <div class="tab" id="tab-stats">
-          <canvas id="chart" width="600" height="260"></canvas>
-          <div id="statsBody"></div>
-        </div>
-        <div class="tab" id="tab-log"><div id="logList" class="loglist"></div></div>
-        <div class="tab" id="tab-options"></div>
+      <button class="ib sm" id="drawerClose" title="Schließen">✕</button>
+    </div>
+    <div class="tabbody">
+      <div class="tab active" id="tab-props"></div>
+      <div class="tab" id="tab-prestige"></div>
+      <div class="tab" id="tab-stats">
+        <canvas id="chart" width="600" height="260"></canvas>
+        <div id="statsBody"></div>
       </div>
-    </aside>
-  </main>
+      <div class="tab" id="tab-log"><div id="logList" class="loglist"></div></div>
+      <div class="tab" id="tab-options"></div>
+    </div>
+  </aside>
 
   <div id="flyLayer" class="flylayer"></div>
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
