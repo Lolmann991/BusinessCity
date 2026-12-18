@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BusinessCity – Das endlose Immobilien-Idle-Spiel</title>
+  <meta name="description" content="Würfeln, kaufen, ausbauen – ein Brettspiel-Wirtschaftsspiel als Idle-Game, das nie endet.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙️</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="logo">🏙️ Business<span>City</span></div>
+    <div class="topinfo">
+      <span id="topCity" title="Aktuelle Stadt"></span>
+      <span id="topStars" class="stars" title="Sterne (Prestige-Währung)"></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="board-wrap">
+      <div id="board" class="board">
+        <div class="center" id="center">
+          <div class="brand">Business<span>City</span></div>
+          <div class="cityline"><span id="cityName"></span> · <b id="eraName"></b></div>
+          <div class="econline">
+            <span title="Spielrunde">Runde <b id="roundNo">0</b></span>
+            <span title="Konjunkturindex: alle Preise und Mieten werden damit multipliziert">Index <b id="econIdx">×1</b></span>
+            <span title="Stadtfest-Topf: gewinnt, wer auf dem Stadtfest landet">🎡 <b id="potVal">0</b></span>
+          </div>
+          <div class="dice-row">
+            <div class="die" id="die1"></div>
+            <div class="die" id="die2"></div>
+          </div>
+          <div class="turninfo" id="turnInfo"></div>
+          <div class="controls">
+            <button id="btnRoll" class="btn primary">🎲 Würfeln</button>
+            <button id="btnAuto" class="btn" title="Automatisch würfeln (Idle-Modus)">Auto</button>
+            <button id="btnPause" class="btn" title="Pause">⏸️</button>
+          </div>
+          <div class="speed" id="speedBtns">
+            <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="5">5×</button><button data-speed="10">10×</button>
+          </div>
+          <div class="cardview" id="cardView"></div>
+          <div class="booms" id="booms"></div>
+          <div class="ticker" id="ticker"></div>
+        </div>
+        <div id="tokens" class="tokens"></div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div id="players" class="players"></div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="props" class="active">🏠 Besitz</button>
+        <button data-tab="prestige">⭐ Aufstieg</button>
+        <button data-tab="stats">📈 Statistik</button>
+        <button data-tab="log">📜 Protokoll</button>
+        <button data-tab="options">⚙️</button>
+      </nav>
+      <div class="tabbody">
+        <div class="tab active" id="tab-props"></div>
+        <div class="tab" id="tab-prestige"></div>
+        <div class="tab" id="tab-stats">
+          <canvas id="chart" width="600" height="260"></canvas>
+          <div id="statsBody"></div>
+        </div>
+        <div class="tab" id="tab-log"><div id="logList" class="loglist"></div></div>
+        <div class="tab" id="tab-options"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody"></div>
+      <div id="modalButtons" class="modal-buttons"></div>
+    </div>
+  </div>
+  <div id="toasts" class="toasts"></div>
+
+  <noscript>BusinessCity benötigt JavaScript.</noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
