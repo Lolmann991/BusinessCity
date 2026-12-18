@@ -67,7 +67,7 @@ flowchart LR
 ```
 
 **Jeder Geldfluss** läuft über `Game.transfer(from, to, amount, reason)` und erzeugt ein `money`-Event.
-Die Oberfläche macht daraus fliegende Geldscheine (2D: zwischen den Spielerkarten; 3D: zwischen den Sitzplätzen, der Bank und dem Topf) und schwebende +/−-Beträge.
+Die Oberfläche macht daraus fliegende Geldscheine (2D: zwischen den Spielerplätzen; 3D: zwischen den Geldstapeln am Tisch, der Bank und dem Topf) und schwebende +/−-Beträge.
 
 ### 3.1 Formeln (Werte in `js/config.js` → `BAL`)
 
@@ -160,20 +160,29 @@ Wer gut ausgebaut hat, startet so mit einem Polster in die nächste Runde.
 
 ## 8. Darstellung
 
-### 8.1 Klassisches Brett (2D)
-Cremefarbene Felder mit schwarzen Linien, Farbbänder mit Haus-/Hotel-Symbolen, Mittelfeld mit Schriftband, Besitzurkunden im Dialog.
+### 8.1 Spieltisch statt Seitenleiste
+- Wie am echten Tisch hat jede*r Spieler*in einen **Platz an seiner Brettseite**: du unten, die Gegner links, oben und rechts
+- Jeder Platz zeigt Charakter, Rang, Bargeld, Vermögen, Freikarten/Finanzamt und **alle Grundstücke als Mini-Besitzkarten**, nach Vierteln gefächert. Komplette Viertel leuchten golden, Häuser und Hotels sind als Punkte auf der Karte, beliehene Karten liegen verdeckt
+- Klick auf eine Karte: Besitzurkunde (mit „Abkaufen“ bei Gegnern). Klick auf den eigenen Platz: Besitz verwalten. Klick auf einen Gegner: alle seine Karten
+- **Minimalistisch**: Besitz, Aufstieg, Statistik, Protokoll und Einstellungen liegen in einer ausklappbaren Schublade (Symbole oben rechts); in den Ecken stehen nur Stadt, Rebirth-Punkte, letzte Ereignisse und Mietspiegel/Topf
+- Hochformat: Gegner-Plätze in einer Reihe über dem Brett, dein Platz darunter
 
-### 8.2 3D-Ansicht
-- Jede*r Spieler*in sitzt als **Charakter auf einem Stuhl** an einer Brettseite (Du unten), mit Namensschild und Geldstapel, dessen Höhe dem Bargeld folgt
-- Animationen: Winken am Zug, Jubeln bei Einnahmen, Kopf hängen lassen bei Zahlungen, Zusammensacken mit „PLEITE“ bei Bankrott, Dauerjubel beim Sieg
-- Spielfiguren sind Mini-Versionen der Charaktere
-- Häuser (1–4) als kleine Häuschen in Besitzerfarbe, Hotels je nach Stadtgröße; beliehene Felder mit grauer, umgekippter Fahne und „BELIEHEN“
-- Bank und Stadtfest-Topf (Münzstapel wächst mit dem Inhalt) in der Brettmitte
-- **Kameraregie** mit Prioritäten: Bankrott (Sitzplatz) > Karte > Kauf/Feld > Würfelwurf/Folgen. Sie startet erst, wenn die Figur angekommen ist; das Spiel wartet so lange (`app.hold`)
+### 8.2 Klassisches Brett (2D)
+Cremefarbene Felder mit feinen Linien, Farbbänder mit gezeichneten Häusern und Hotels, Besitzerstreifen an der Außenkante, Mittelfeld mit Schriftband, Würfeln, Aktionen und der zuletzt gezogenen Karte.
+
+### 8.3 3D-Spieltisch
+- Das Brett liegt in einem lackierten Rahmen mit Goldkante auf einem **Holztisch**; die 3D-Szene füllt den ganzen Bildschirm, die Spielerplätze schweben halbtransparent darüber
+- Jede*r Spieler*in sitzt als **Charakter im Chefsessel** in der eigenen Farbe am Tisch (Augen blinzeln, Kopf bewegt sich), vor sich auf dem Tisch die **Besitzkarten** mit Häuser-/Hotel-Markern, daneben Geldscheine und Münzen (Stapelhöhe folgt dem Bargeld), darüber ein Namensschild mit Bargeld
+- Animationen: Winken am Zug, Jubeln bei Einnahmen, Kopf hängen lassen bei Zahlungen, nach vorn auf den Tisch sinken mit „PLEITE“ bei Bankrott, Dauerjubel beim Sieg
+- Spielfiguren sind Mini-Versionen der Charaktere auf goldenen Sockeln
+- Häuser mit Satteldach in Besitzerfarbe, Schornstein, Tür und Fenstern; Hotels je nach Stadtgröße; beliehene Felder mit umgekippter Fahne und „BELIEHEN“
+- Bank (Säulengebäude mit Treppe) und Stadtfest-Topf (goldene Schale, Münzen wachsen mit dem Inhalt) in der Brettmitte; abgerundete Würfel, Kartenstapel und Banknoten mit €-Druck
+- Licht: Umgebungslicht (RoomEnvironment), Sonne mit Schatten, warme Tischlampe
+- **Kameraregie** mit Prioritäten: Bankrott (Sitzplatz) > Karte > Kauf/Feld > Würfelwurf/Folgen. Sie startet erst, wenn die Figur angekommen ist; das Spiel wartet so lange (`app.hold`). Die Kamera hält genug Abstand, damit der Tisch im freien Bereich zwischen den Plätzen liegt
 
 ## 9. Technik
 
-- HTML/CSS/JavaScript-Module ohne Build-Schritt, Three.js lokal unter `js/vendor/`
+- HTML/CSS/JavaScript-Module ohne Build-Schritt, Three.js lokal unter `js/vendor/`, Schriften (Inter, Fraunces) lokal unter `fonts/` – keine externen Server
 - GitHub Pages per Actions-Workflow, vorher ein Simulations-Smoke-Test
 - Speichern in `localStorage` (`businesscity-save-v2`), Export/Import als Text
 - Engine ohne DOM → `tools/sim.mjs` spielt komplette Partien mit 4 KIs
