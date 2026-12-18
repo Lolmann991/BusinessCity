@@ -67,88 +67,98 @@ FIELDS.forEach((f, i) => {
 
 export const STREET_GROUPS = Object.keys(GROUPS).filter((g) => g !== 'hub' && g !== 'util');
 
-// Balancing – alle Geldwerte werden zusätzlich mit dem Konjunkturindex multipliziert
+export function sideOf(fi) {
+  return Math.floor(fi / 10);
+}
+
+// Balancing (klassische Brettspielregeln). Alle Geldwerte × Stadtfaktor (wächst mit jedem Rebirth)
 export const BAL = {
   startCash: 1500,
   salary: 200,
-  growth: 0.01,            // Indexwachstum je Runde
-  passiveRate: 0.15,       // Anteil der Miete, der jede Runde passiv ausgezahlt wird
-  streetRent: 0.08,
-  hubRent: 0.06,
-  hubMult: [1, 2, 3.5, 6],
-  utilRent: 0.01,
-  utilBoth: 2.5,
-  levelBase: 3.5,
-  levelGrowth: 1.9,
-  buildRate: 0.5,
-  buildGrowth: 2.6,
-  groupRentMult: 2,
-  groupBuildDiscount: 0.8,
-  rentCapNW: 0.3,          // Mietdeckel: max. 30 % des Vermögens des Zahlers
-  debtInterest: 0.005,
-  takeoverMult: 1.5,
-  hostileMult: 3,          // feindliche Übernahme geschützter Grundstücke (nur unter Ø-Vermögen)
+  cityGrowth: 2.5,          // Preisfaktor je Stadtstufe: 2,5^(Stufe−1)
+  levelMult: [1, 5, 15, 45, 80, 125], // Miete: unbebaut, 1–4 Häuser, Hotel
+  maxLevel: 5,
+  houseCost: [50, 100, 150, 200], // je Brettseite
+  hubRent: [25, 50, 100, 200],
+  utilMult: [4, 10],
+  groupRentMult: 2,         // unbebautes komplettes Viertel
+  mortgageRate: 0.5,
+  unmortgageRate: 0.55,
+  sellRate: 0.5,
+  takeoverMult: 1.6,        // Übernahmeangebot für Grundstücke ohne komplettes Viertel
   jailFee: 50,
   jailTurns: 3,
-  incomeTax: 0.1,
-  wealthTax: 0.03,
-  eraLog: 0.75,            // alle 10^0.75 (≈ ×5,6) Index eine neue Stadtstufe
-  baseLevelCap: 4,
-  capPerEra: 1,
-  underdogStrength: 0.25,
-  underdogMax: 4,
-  boomChance: 0.04,
-  npcCatchup: 0.7,         // NPCs erhalten 70 % der Upgrades/Ruhm des Spielers
-  fameBonus: 0.02,         // +2 % je jemals erhaltenem Stern
-  turnMs: 900,
+  incomeTaxFixed: 200,
+  incomeTaxPct: 0.1,
+  wealthTax: 150,
+  rentIndexStart: 25,       // ab dieser Runde steigt der Mietspiegel
+  rentIndexGrowth: 0.04,    // +4 % je Runde → jede Partie endet irgendwann
+  offlineRate: 1,           // Offline: einmal die Miete jedes eigenen Grundstücks je Stunde
   offlineBaseHours: 4,
-  maxNW: 1e280,
+  npcLevelBonus: 0.06,      // NPCs: +6 % Startgeld & Miete je Stadtstufe
+  turnMs: 1100,             // Grundtakt der NPC-Aktionen
 };
 
-export const ERAS = [
+export function cityMult(level) {
+  return Math.pow(BAL.cityGrowth, level - 1);
+}
+
+export const CITY_SIZES = [
   'Dorf', 'Kleinstadt', 'Stadt', 'Großstadt', 'Metropole', 'Megacity', 'Weltstadt',
   'Hyperstadt', 'Orbitalstadt', 'Sternenstadt', 'Galaxiestadt', 'Kosmopolis',
 ];
 
-export function eraName(era) {
-  if (era < ERAS.length) return ERAS[era];
-  return `Kosmopolis ${roman(era - ERAS.length + 2)}`;
+export function citySize(level) {
+  const i = level - 1;
+  if (i < CITY_SIZES.length) return CITY_SIZES[i];
+  return `Kosmopolis ${roman(i - CITY_SIZES.length + 2)}`;
 }
 
-export const BUILDINGS = [
-  'Bauland', 'Kiosk', 'Laden', 'Wohnhaus', 'Bürohaus', 'Hotel', 'Einkaufszentrum',
-  'Hochhaus', 'Wolkenkratzer', 'Konzernzentrale', 'Arkologie',
-];
+// Hotel-Modell wird mit der Stadtgröße prächtiger
+export const BUILDINGS = ['Bauland', '1 Haus', '2 Häuser', '3 Häuser', '4 Häuser', 'Hotel'];
+export const HOTEL_NAMES = ['Hotel', 'Grandhotel', 'Hochhaus-Hotel', 'Wolkenkratzer', 'Konzernzentrale', 'Arkologie', 'Megastruktur'];
 
-export function buildingName(level) {
-  if (level < BUILDINGS.length) return BUILDINGS[level];
-  return `Megastruktur ${roman(level - BUILDINGS.length + 1)}`;
+export function buildingName(level, cityLevel = 1) {
+  if (level < 5) return BUILDINGS[level];
+  return HOTEL_NAMES[Math.min(HOTEL_NAMES.length - 1, cityLevel - 1)];
 }
+
+export function eraName(level) { return citySize(level); }
 
 export const CITY_NAMES = [
   'Neuhafen', 'Lichtenfeld', 'Sonnenburg', 'Kupferstadt', 'Weidenau', 'Goldbrück',
   'Silberstein', 'Morgenrot', 'Eisenhain', 'Kristallsee', 'Sternfeld', 'Aurelia',
 ];
 
-export const HUMAN = { name: 'Du', color: '#ffb703', emoji: '🧑‍💼' };
-
-export const NPCS = [
-  { name: 'Baronin Kling', color: '#ef476f', emoji: '🎩', reserve: 0.15, takeover: 0.6 },
-  { name: 'Herr Zaster', color: '#06d6a0', emoji: '💼', reserve: 0.3, takeover: 0.35 },
-  { name: 'Lotte Lukrativ', color: '#9b5de5', emoji: '👒', reserve: 0.45, takeover: 0.15 },
+// Auswählbare Charaktere (sitzen an den vier Brettseiten)
+export const CHARACTERS = [
+  { id: 'max', name: 'Max Moneten', emoji: '🧑‍💼', color: '#ffb703', desc: 'Geschäftsmann mit Krawatte', skin: '#f1c27d', outfit: '#264653', hat: 'hair' },
+  { id: 'berta', name: 'Bauherrin Berta', emoji: '👷‍♀️', color: '#fb8500', desc: 'Baut schneller, als die Stadt plant', skin: '#e0ac69', outfit: '#f77f00', hat: 'hardhat' },
+  { id: 'erna', name: 'Oma Erna', emoji: '👵', color: '#c77dff', desc: 'Hat schon jede Krise überlebt', skin: '#f6d1b1', outfit: '#7b2cbf', hat: 'bun' },
+  { id: 'robo', name: 'Robo Rendite', emoji: '🤖', color: '#4cc9f0', desc: 'Rechnet Rendite in Echtzeit', skin: '#b8c4d6', outfit: '#3a506b', hat: 'antenna' },
+  { id: 'kim', name: 'Kosmo-Kim', emoji: '🧑‍🚀', color: '#e9ecef', desc: 'Will Immobilien auf dem Mond', skin: '#d4a373', outfit: '#dee2e6', hat: 'helmet' },
+  { id: 'chiara', name: 'Chefköchin Chiara', emoji: '👩‍🍳', color: '#ef476f', desc: 'Kocht die Konkurrenz weich', skin: '#ffcd94', outfit: '#ffffff', hat: 'chef' },
+  { id: 'kasimir', name: 'Käpt\'n Kasimir', emoji: '🏴‍☠️', color: '#06d6a0', desc: 'Kapert jedes Grundstück', skin: '#c68642', outfit: '#1b4332', hat: 'pirate' },
+  { id: 'mia', name: 'Mia Mieze', emoji: '🐱', color: '#f4a261', desc: 'Landet immer auf den Pfoten', skin: '#f4a261', outfit: '#e76f51', hat: 'ears' },
 ];
 
+export const NPC_STYLES = [
+  { reserve: 0.1, takeover: 0.6, label: 'risikofreudig' },
+  { reserve: 0.25, takeover: 0.35, label: 'ausgewogen' },
+  { reserve: 0.4, takeover: 0.15, label: 'vorsichtig' },
+];
+
+// Rebirth-Vorteile (bleiben dauerhaft, wirken im NG+)
 export const UPGRADES = [
-  { id: 'rent', name: 'Mietrecht', icon: '📜', desc: '+15 % Mieteinnahmen', base: 2, growth: 1.6, max: 50 },
-  { id: 'salary', name: 'Gehaltserhöhung', icon: '💶', desc: '+30 % Startgeld', base: 1, growth: 1.5, max: 50 },
-  { id: 'fund', name: 'Immobilienfonds', icon: '🏦', desc: '+25 % passive Erträge', base: 3, growth: 1.6, max: 40 },
-  { id: 'negotiate', name: 'Verhandlungsgeschick', icon: '🤝', desc: '−6 % Kauf- & Baukosten', base: 2, growth: 1.7, max: 10 },
-  { id: 'capital', name: 'Startkapital', icon: '💰', desc: 'Startkapital ×2', base: 3, growth: 2, max: 15 },
-  { id: 'luck', name: 'Glückspilz', icon: '🍀', desc: '+4 % Chance auf gute Karten', base: 3, growth: 1.8, max: 8 },
-  { id: 'builder', name: 'Baumeister', icon: '🏗️', desc: '+1 maximale Ausbaustufe', base: 8, growth: 2.5, max: 5 },
-  { id: 'estate', name: 'Erbe', icon: '🗝️', desc: 'Jede neue Stadt mit +1 Grundstück starten', base: 5, growth: 2.2, max: 5 },
-  { id: 'speed', name: 'Turbo', icon: '⏩', desc: '−10 % Zugdauer', base: 4, growth: 1.9, max: 6 },
-  { id: 'night', name: 'Nachtschicht', icon: '🌙', desc: '+2 h Offline-Fortschritt', base: 2, growth: 1.7, max: 10 },
+  { id: 'capital', name: 'Startkapital', icon: '💰', desc: '+25 % Startgeld', base: 1, growth: 1.5, max: 20 },
+  { id: 'salary', name: 'Gehaltserhöhung', icon: '💶', desc: '+20 % Gehalt beim Überqueren von Start', base: 1, growth: 1.5, max: 20 },
+  { id: 'rent', name: 'Mietrecht', icon: '📜', desc: '+10 % Mieteinnahmen', base: 2, growth: 1.6, max: 20 },
+  { id: 'negotiate', name: 'Verhandlungsgeschick', icon: '🤝', desc: '−6 % Kaufpreise', base: 2, growth: 1.6, max: 8 },
+  { id: 'builder', name: 'Bauunternehmer', icon: '🏗️', desc: '−8 % Baukosten', base: 2, growth: 1.6, max: 8 },
+  { id: 'luck', name: 'Glückspilz', icon: '🍀', desc: '+5 % Chance auf gute Karten', base: 2, growth: 1.7, max: 6 },
+  { id: 'lawyer', name: 'Steueranwalt', icon: '⚖️', desc: 'Starte mit +1 Freikarte fürs Finanzamt', base: 3, growth: 2, max: 3 },
+  { id: 'estate', name: 'Erbe', icon: '🗝️', desc: 'Starte jede Stadt mit +1 zufälligen Grundstück', base: 4, growth: 2, max: 4 },
+  { id: 'manager', name: 'Hausverwaltung', icon: '🌙', desc: '+25 % Offline-Mieten und +2 h Offline-Zeit', base: 2, growth: 1.7, max: 10 },
 ];
 
 export function roman(n) {

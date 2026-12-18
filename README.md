@@ -1,19 +1,19 @@
 # 🏙️ BusinessCity
 
-Ein Brettspiel-Wirtschaftsspiel im Browser: würfeln, Grundstücke kaufen, ausbauen, Miete kassieren.
-Es ist als **Idle-Game** gebaut und endet nie:
+Ein Immobilien-Brettspiel im Browser nach klassischen Regeln, mit Rebirth-System und Idle-Einnahmen:
 
-- **Niemand geht pleite**: Kredite statt Bankrott, Mietdeckel bei 30 % des Vermögens
-- **Exponentielles Wachstum**: Ein Konjunkturindex hebt jede Runde alle Preise, Mieten und Gehälter
-- **Aufholjagd**: Wer hinten liegt, zieht öfter gute Karten (Risikokapital, Kartellamt …), bekommt einen Aufholbonus und kann feindliche Übernahmen starten
-- **Stadtstufen**: Dorf → Kleinstadt → … → Kosmopolis, jede Stufe schaltet höhere Gebäude frei
-- **Prestige**: „Neue Stadt gründen“ bringt Sterne für dauerhafte Upgrades
-- **Offline-Fortschritt**: Die verpasste Zeit wird beim nächsten Öffnen echt simuliert
-- **3D-Spielbrett** (Three.js), frei drehbar, mit Figuren- und Gebäudemodellen, 3D-Würfeln und -Karten
-- **Kamerafahrten** zu Würfen, gezogenen Karten, Käufen und neuen Stadtstufen (abschaltbar, 2D-Ansicht weiterhin verfügbar)
-- 3 NPCs mit eigener Persönlichkeit, Autopilot oder manuelles Spiel, 1× bis 10× Tempo
+- **Selbst spielen**: Du würfelst, kaufst, baust und beendest deinen Zug selbst – gegen 3 Computergegner
+- **Klassische Regeln**: komplette Viertel, gleichmäßiges Bauen (4 Häuser → Hotel), Hypotheken, Pasch, Finanzamt, Stadtfest-Topf
+- **Bankrott**: Wer nicht zahlen kann, fliegt raus – seine Grundstücke werden wieder frei und können gekauft werden
+- **Entscheidungen**: Kaufen oder verzichten, Steuer pauschal oder 10 %, Übernahmeangebote, Entscheidungskarten, Häuser verkaufen oder beleihen, Kaution oder Pasch versuchen
+- **Rebirth**: Bist du als Letzte*r übrig, ziehst du in eine größere Stadt – gleiches Brett, Preise ×2,5 pro Stufe, stärkere Gegner
+- **Rebirth-Punkte** für dauerhafte Vorteile im NG+ (Startkapital, Gehalt, Mietrecht, Freikarten, Erbe …)
+- **Idle**: Während du weg bist, sammelt deine Hausverwaltung Mieten ein
+- **Charaktere**: 8 auswählbare Figuren; jede*r Spieler*in sitzt als 3D-Charakter an einer Brettseite und reagiert auf Gewinne, Verluste und Bankrott
+- **Geldfluss**: Geldscheine fliegen zwischen Spielern, Bank und Topf, Beträge schweben über den Köpfen
+- **3D-Spielbrett** (Three.js) mit Häusern, Hotels, Würfeln, Karten und Kamerafahrten; 2D-Ansicht als Alternative
 
-Das komplette Konzept mit Wirtschaftskreislauf, Formeln und Umsetzungsplan steht in **[KONZEPT.md](KONZEPT.md)**.
+Konzept, Regeln, Formeln und Umsetzungsplan stehen in **[KONZEPT.md](KONZEPT.md)**.
 
 ## Spielen
 
@@ -33,8 +33,8 @@ Einmalig nötig: **Settings → Pages → Source: „GitHub Actions“**.
 ## Balancing testen
 
 ```bash
-node tools/sim.mjs 3000 1    # eine Partie über 3000 Runden mit Verlauf
-node tools/sim.mjs 2500 10   # Durchschnittswerte über 10 Partien
+node tools/sim.mjs 300 1     # 300 KI-Partien in Stadt 1: Partielänge, Bankrotte, NaN-Prüfung
+node tools/sim.mjs 300 5     # dasselbe in Stadt 5 (Preise ×39, stärkere Gegner)
 ```
 
 Alle Balancing-Werte stehen in `js/config.js` (`BAL`).
@@ -43,11 +43,12 @@ Alle Balancing-Werte stehen in `js/config.js` (`BAL`).
 
 | Datei | Inhalt |
 |---|---|
-| `js/config.js` | Brett, Viertel, Balancing, Upgrades, NPCs |
-| `js/game.js` | Spiel-Engine ohne DOM (auch in Node lauffähig) |
-| `js/cards.js` | Karten und gewichtetes Ziehen |
-| `js/ai.js` | Entscheidungen von NPCs und Autopilot |
-| `js/ui.js` | Darstellung (2D, Panels, Dialoge) |
-| `js/board3d.js` | 3D-Brett, Modelle, Würfel, Karten, Kameraregie |
+| `js/config.js` | Brett, Viertel, Balancing, Charaktere, Rebirth-Vorteile |
+| `js/game.js` | Spiel-Engine als Zustandsautomat ohne DOM (auch in Node lauffähig) |
+| `js/cards.js` | Chance- und Stadtereignis-Karten, gewichtetes Ziehen |
+| `js/ai.js` | Entscheidungen der Computergegner |
+| `js/ui.js` | Darstellung (2D-Brett, Panels, Dialoge, Geldfluss) |
+| `js/board3d.js` | 3D-Brett, Charaktere, Häuser, Geldscheine, Würfel, Karten, Kameraregie |
 | `js/vendor/` | Three.js 0.187 (minifiziert, MIT-Lizenz) |
-| `js/main.js` | Spielschleife, Speichern, Offline-Simulation |
+| `js/main.js` | Spielablauf, Speichern, Offline-Einnahmen, Rebirth |
+| `tools/sim.mjs` | Headless-Simulation fürs Balancing |

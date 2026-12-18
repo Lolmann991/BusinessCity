@@ -1,16 +1,16 @@
-// BusinessCity – Darstellung
-import { FIELDS, GROUPS, BAL, UPGRADES, eraName, buildingName } from './config.js';
-import { fmt, money, short, pct, duration } from './format.js';
-import { upgradeLevel, upgradeCost, offlineHours } from './game.js';
-import * as AI from './ai.js';
+// BusinessCity – Darstellung & Bedienung
+import {
+  FIELDS, GROUPS, GROUP_FIELDS, BAL, UPGRADES, CHARACTERS, citySize, buildingName, cityMult,
+} from './config.js';
+import { fmt, money, short, duration } from './format.js';
+import { upgradeLevel, upgradeCost, offlineHours, cityName } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const BUILD_ICONS = ['🌱', '🏪', '🏬', '🏠', '🏢', '🏨', '🛍️', '🏙️', '🌆', '🏛️', '🌐'];
-export const buildIcon = (l) => BUILD_ICONS[l] || '🛸';
-
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+
+export const houseIcons = (l) => (l >= 5 ? '🏨' : '🏠'.repeat(l));
 
 function gridPos(i) {
   if (i === 0) return { r: 11, c: 11, side: 'b', corner: true };
@@ -29,6 +29,14 @@ function setText(el, v) {
 function setHTML(el, v) {
   if (el && el._html !== v) { el.innerHTML = v; el._html = v; }
 }
+
+const FIELD_DESC = {
+  start: 'Wer über Start zieht oder darauf landet, kassiert das Gehalt.',
+  chance: 'Zieh eine Chance-Karte. Wer hinten liegt, zieht öfter gute Karten.',
+  event: 'Zieh eine Stadtereignis-Karte. Manche Karten lassen dich entscheiden.',
+  jail: 'Nur zu Besuch. Wer zur Steuerprüfung muss, sitzt hier bis zu 3 Runden – außer er würfelt einen Pasch, zahlt die Kaution oder nutzt eine Freikarte.',
+  gotojail: 'Ab ins Finanzamt! Du ziehst nicht über Start.',
+};
 
 export class UI {
   constructor(app) {
@@ -56,6 +64,7 @@ export class UI {
     this.buildOptions();
     this.showCard(game.s.lastCard, false);
     this.renderDice(game.s.last ? game.s.last.d1 : 1, game.s.last ? game.s.last.d2 : 1, false);
+    this.closeModal();
     this.render(true);
     requestAnimationFrame(() => this.placeAllTokens());
   }
@@ -70,17 +79,15 @@ export class UI {
       el.style.gridRow = gp.r;
       el.style.gridColumn = gp.c;
       el.dataset.fi = i;
-      const color = f.group ? GROUPS[f.group].color : null;
       const isStreet = f.type === 'street';
       el.innerHTML = `
-        ${isStreet ? `<div class="band" style="background:${color}"></div>` : ''}
+        ${isStreet ? `<div class="band" style="background:${GROUPS[f.group].color}"><span class="houses"></span></div>` : ''}
         <div class="body">
           ${f.icon ? `<div class="ficon">${f.icon}</div>` : ''}
           <div class="fname">${esc(f.name)}</div>
           <div class="fsub"></div>
         </div>
-        <div class="owner"></div>
-        <div class="lvl"></div>`;
+        <div class="owner"></div>`;
       el.addEventListener('click', () => this.showFieldInfo(i));
       board.appendChild(el);
       this.fieldEls[i] = el;
@@ -103,16 +110,13 @@ export class UI {
   }
 
   bindStatic() {
-    $('btnRoll').addEventListener('click', () => this.app.manualRoll());
-    $('btnAuto').addEventListener('click', () => {
-      const s = this.g.s.settings;
-      s.autoRoll = !s.autoRoll;
-      this.toast(s.autoRoll ? 'Auto-Würfeln an – das Spiel läuft von selbst.' : 'Manueller Modus – du würfelst selbst (Leertaste).');
-      this.render(true);
+    $('actions').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (b) this.app.action(b.dataset.act);
     });
     $('btnPause').addEventListener('click', () => { this.app.togglePause(); this.render(true); });
     $('speedBtns').addEventListener('click', (e) => {
-      const b = e.target.closest('button');
+      const b = e.target.closest('button[data-speed]');
       if (!b) return;
       this.g.s.settings.speed = Number(b.dataset.speed);
       this.render(true);
@@ -120,18 +124,15 @@ export class UI {
     $('tabs').addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      this.activeTab = b.dataset.tab;
-      document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
-      document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.id === `tab-${this.activeTab}`));
-      this.sig = { ...this.sig, tab: null };
-      this.render(true);
+      this.selectTab(b.dataset.tab);
     });
-    $('tab-props').addEventListener('click', (e) => this.onPropsClick(e));
+    $('tab-props').addEventListener('click', (e) => this.onManageClick(e, false));
+    $('modalBody').addEventListener('click', (e) => this.onManageClick(e, true));
     $('tab-prestige').addEventListener('click', (e) => this.onPrestigeClick(e));
     document.addEventListener('keydown', (e) => {
-      if (e.code === 'Space' && !e.target.closest('input, textarea, button')) {
+      if (e.code === 'Space' && !e.target.closest('input, textarea, button') && $('modal').classList.contains('hidden')) {
         e.preventDefault();
-        this.app.manualRoll();
+        this.app.primaryAction();
       }
       if (e.code === 'Escape' && this.modalDismissable) this.closeModal();
     });
@@ -147,7 +148,7 @@ export class UI {
       if (b.dataset.cam === 'cine') {
         const s = this.g.s.settings;
         s.cinematic = !s.cinematic;
-        this.toast(s.cinematic ? '🎥 Kamerafahrten an: Die Kamera folgt Würfen, Karten und Käufen.' : '🎥 Kamerafahrten aus: freie Kamera.');
+        this.toast(s.cinematic ? '🎥 Kamerafahrten an.' : '🎥 Kamerafahrten aus: freie Kamera.');
         if (s.cinematic) this.b3d.view('overview');
         this.app.save();
       } else this.b3d.view(b.dataset.cam);
@@ -156,6 +157,14 @@ export class UI {
     $('modal').addEventListener('click', (e) => {
       if (e.target.id === 'modal' && this.modalDismissable) this.closeModal();
     });
+  }
+
+  selectTab(tab) {
+    this.activeTab = tab;
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.id === `tab-${tab}`));
+    this.sig = { ...this.sig, props: null, prestige: null };
+    this.render(true);
   }
 
   // ---------- 2D / 3D ----------
@@ -186,40 +195,51 @@ export class UI {
     $('btnView').disabled = !!this.no3d;
     if (!on) requestAnimationFrame(() => this.placeAllTokens());
     this.render(true);
+    return on;
   }
+
+  get is3d() { return !!(this.b3d && this.g.s.settings.view3d); }
 
   // ---------- Events aus der Engine ----------
   onEvent(type, d) {
-    this.dirty = true;
-    const fast = this.app.turnMs() < 250;
+    const g = this.g;
     switch (type) {
       case 'dice':
-        this.renderDice(d.d1, d.d2, !fast);
+        this.renderDice(d.d1, d.d2, true);
         break;
       case 'move':
         this.animateMove(d);
         break;
       case 'card':
-        this.showCard(this.g.s.lastCard, true);
-        if (this.g.P[d.pi].human) this.toast(`<b>${esc(d.card.title)}</b><br>${esc(d.text)}`, d.card.kind);
+        this.showCard(g.s.lastCard, true);
         break;
       case 'pending':
-        this.showPending(d);
+        this.app.queueUI(() => this.showPending(d), d.type === 'debt' ? 300 : 0);
         break;
-      case 'era':
-        this.toast(`🏙️ Die Stadt ist jetzt eine <b>${eraName(d.era)}</b>! Neue Ausbaustufe freigeschaltet.`, 'good', 6000);
+      case 'money':
+        this.moneyFly(d);
         break;
       case 'festival':
-        if (this.g.P[d.pi].human) this.toast(`🎉 Du gewinnst den Stadtfest-Topf: <b>${money(d.amt)}</b>`, 'good');
+        if (g.P[d.pi].human) this.toast(`🎉 Du gewinnst den Stadtfest-Topf: <b>${money(d.amt)}</b>`, 'good');
         break;
       case 'takeover':
-        if (this.g.P[d.old].human) this.toast(`${esc(this.g.P[d.pi].name)} hat dir <b>${esc(FIELDS[d.fi].name)}</b> abgekauft.`, 'bad');
-        else if (this.g.P[d.pi].human) this.toast(`Du hast <b>${esc(FIELDS[d.fi].name)}</b> übernommen.`, 'good');
-        if (!fast) this.flash(d.fi);
+        if (g.P[d.old].human) this.toast(`${esc(g.P[d.pi].name)} hat dir <b>${esc(FIELDS[d.fi].name)}</b> abgekauft.`, 'bad');
+        this.flash(d.fi);
+        break;
+      case 'bankrupt':
+        if (!g.P[d.pi].human) {
+          this.toast(`💥 <b>${esc(g.P[d.pi].name)}</b> ist bankrott! ${d.freed.length} Grundstücke sind wieder zu haben.`, 'good', 6000);
+        }
+        break;
+      case 'over':
+        this.app.queueUI(() => this.showOver(), 1600);
         break;
       case 'buy':
       case 'build':
-        if (!fast) this.flash(d.fi);
+        this.flash(d.fi);
+        break;
+      case 'jail':
+        if (!d.out && g.P[d.pi].human) this.toast('🏛️ Du sitzt im Finanzamt. Würfle einen Pasch, zahle die Kaution oder nutze eine Freikarte.', 'bad', 5000);
         break;
       default:
         break;
@@ -228,9 +248,64 @@ export class UI {
 
   flash(fi) {
     const el = this.fieldEls[fi];
+    if (!el) return;
     el.classList.remove('flash');
     void el.offsetWidth;
     el.classList.add('flash');
+  }
+
+  // ---------- Geldfluss ----------
+  anchorOf(who) {
+    if (typeof who === 'number') {
+      const el = this.pcards && this.pcards[who];
+      if (el) {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width * 0.25, y: r.top + r.height * 0.5, el };
+      }
+    }
+    const c = (this.is3d ? $('stage3d') : $('board')).getBoundingClientRect();
+    return { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+  }
+
+  moneyFly(d) {
+    if (document.hidden) return;
+    const from = this.anchorOf(d.from);
+    const to = this.anchorOf(d.to);
+    const layer = $('flyLayer');
+    const label = money(d.amount);
+    if (typeof d.from === 'number') this.floatText(d.from, `−${label}`, 'bad');
+    if (typeof d.to === 'number') this.floatText(d.to, `+${label}`, 'good');
+    if (layer.childElementCount > 24) return;
+    const n = Math.min(4, 1 + Math.floor(Math.log10(Math.max(10, d.amount / this.g.mult)) - 1));
+    for (let k = 0; k < n; k++) {
+      const el = document.createElement('div');
+      el.className = 'bill';
+      el.textContent = d.from === 'pot' || d.to === 'pot' ? '🪙' : '💶';
+      el.style.left = `${from.x}px`;
+      el.style.top = `${from.y}px`;
+      layer.appendChild(el);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const lift = -40 - Math.random() * 40;
+      el.animate([
+        { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
+        { transform: `translate(calc(-50% + ${dx * 0.5}px), calc(-50% + ${dy * 0.5 + lift}px)) scale(1.15)`, opacity: 1, offset: 0.5 },
+        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.8)`, opacity: 0.2 },
+      ], { duration: 750, delay: k * 90, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => el.remove();
+    }
+  }
+
+  floatText(pi, text, cls) {
+    const card = this.pcards && this.pcards[pi];
+    if (!card) return;
+    const el = document.createElement('div');
+    el.className = `floatmoney ${cls}`;
+    el.textContent = text;
+    card.appendChild(el);
+    setTimeout(() => el.remove(), 1600);
+    card.classList.remove('pulse-good', 'pulse-bad');
+    void card.offsetWidth;
+    card.classList.add(`pulse-${cls}`);
   }
 
   // ---------- Würfel & Karten ----------
@@ -249,21 +324,21 @@ export class UI {
     const el = $('cardView');
     if (!c) {
       el.className = 'cardview';
-      el.innerHTML = '<div class="cw">Chance- und Stadtereignis-Karten erscheinen hier. Wer hinten liegt, zieht öfter gute Karten.</div>';
+      el.innerHTML = '<div class="cw">Chance- und Stadtereignis-Karten erscheinen hier.</div>';
       return;
     }
     const p = this.g.P[c.pi];
-    el.className = `cardview ${c.kind}`;
-    el.innerHTML = `<div class="cw">${c.deck === 'chance' ? '❓ Chance' : '📰 Stadtereignis'} · ${p.emoji} ${esc(p.name)}</div>
+    el.className = `cardview ${c.kind} deck-${c.deck}`;
+    el.innerHTML = `<div class="cw">${c.deck === 'chance' ? '❓ Chance' : '📰 Stadtereignis'} · ${p.emoji} ${esc(p.short)}</div>
       <div class="ct">${esc(c.title)}</div><div>${esc(c.text)}</div>`;
-    if (animate && this.app.turnMs() >= 250) {
+    if (animate) {
       el.classList.remove('show');
       void el.offsetWidth;
       el.classList.add('show');
     }
   }
 
-  // ---------- Figuren ----------
+  // ---------- Figuren (2D) ----------
   tokenXY(pi, fi) {
     const f = this.fieldEls[fi];
     const x = f.offsetLeft + f.offsetWidth / 2;
@@ -290,15 +365,15 @@ export class UI {
   animateMove(d) {
     const { pi, from, to } = d;
     if (this.anim[pi]) { clearTimeout(this.anim[pi].timer); this.anim[pi] = null; }
-    const tm = this.app.turnMs();
     const n = d.n === undefined ? (to - from + 40) % 40 : d.n;
-    if (d.jump || tm < 220 || n === 0 || document.hidden) {
-      this.placeToken(pi, to, Math.min(200, tm * 0.5));
+    if (d.jump || n === 0 || document.hidden || this.is3d) {
+      this.placeToken(pi, to, 200);
       return;
     }
     const steps = Math.abs(n);
     const dir = n > 0 ? 1 : -1;
-    const per = Math.max(25, Math.min(110, (tm * 0.6) / steps));
+    const per = 110;
+    this.app.hold(steps * per + 120);
     let k = 0;
     let pos = from;
     const a = { timer: null };
@@ -308,7 +383,7 @@ export class UI {
       k++;
       this.placeToken(pi, pos, per);
       if (k < steps) a.timer = setTimeout(tick, per);
-      else { this.anim[pi] = null; }
+      else this.anim[pi] = null;
     };
     tick();
   }
@@ -317,22 +392,21 @@ export class UI {
   render(force = false) {
     if (!this.g) return;
     const now = performance.now();
-    this.dirty = false;
     this.renderBoard();
     this.renderCenter();
     this.renderPlayers();
-    const slow = force || now - this.lastSlow > 400;
-    if (slow) {
+    if (force || now - this.lastSlow > 400) {
       this.lastSlow = now;
       this.renderTab();
       this.renderTop();
+      if (this.debtOpen) this.renderDebt();
     }
   }
 
   renderTop() {
     const s = this.g.s;
-    setText($('topCity'), `Stadt ${s.cityNo}: ${s.cityName}`);
-    setText($('topStars'), `⭐ ${fmt(s.meta.stars)}`);
+    setText($('topCity'), `Stadt ${s.level}: ${s.cityName} (${citySize(s.level)})`);
+    setText($('topStars'), `🚀 ${fmt(s.meta.rp)} RP`);
   }
 
   renderBoard() {
@@ -345,32 +419,27 @@ export class UI {
       if (pr) {
         const owned = pr.owner >= 0;
         el.classList.toggle('owned', owned);
-        el.classList.toggle('built', owned && pr.level > 0);
-        setText(sub, owned ? short(g.rentOf(fi)) + ' €' : short(g.buyPrice(fi, 0)) + ' €');
-        if (owned) {
-          const o = g.P[pr.owner];
-          const ow = el.querySelector('.owner');
-          if (ow._o !== pr.owner) { ow.style.background = o.color; ow.textContent = o.emoji; ow._o = pr.owner; }
-          setText(el.querySelector('.lvl'), `${buildIcon(pr.level)}${pr.level}`);
-        }
-        const band = el.querySelector('.band');
-        if (band) {
-          const m = g.boomMult(f.group);
-          band.classList.toggle('boom', m > 1);
-          band.classList.toggle('crisis', m < 1);
-        }
+        el.classList.toggle('mortgaged', pr.mortgaged);
+        el.classList.toggle('mine', pr.owner === 0);
+        setText(sub, owned ? (pr.mortgaged ? 'beliehen' : short(g.rentOf(fi)) + ' €') : short(g.buyPrice(fi, 0)) + ' €');
+        const ow = el.querySelector('.owner');
+        if (owned && ow._o !== pr.owner) { ow.style.background = g.P[pr.owner].color; ow.textContent = g.P[pr.owner].emoji; ow._o = pr.owner; }
+        const hs = el.querySelector('.houses');
+        if (hs) setText(hs, houseIcons(pr.level));
       } else if (f.type === 'festival') {
         setText(sub, short(s.pot) + ' €');
       } else if (f.type === 'tax') {
-        setText(sub, f.taxKind === 'income' ? '10 % Bargeld' : '3 % Vermögen');
+        setText(sub, f.taxKind === 'income' ? short(BAL.incomeTaxFixed * g.mult) + ' € / 10 %' : short(BAL.wealthTax * g.mult) + ' €');
       } else if (f.type === 'start') {
         setText(sub, '+' + short(g.salary(0)) + ' €');
       } else if (f.type === 'jail') {
         setText(sub, 'nur zu Besuch');
       }
     });
-    this.tokens.forEach((t, i) => t.classList.toggle('active', i === s.turn));
-    // Positionen nachziehen, falls keine Animation läuft
+    this.tokens.forEach((t, i) => {
+      t.classList.toggle('active', i === s.turn);
+      t.classList.toggle('gone', g.P[i].bankrupt);
+    });
     g.P.forEach((p, i) => {
       if (!this.anim[i] && this.tokens[i] && this.tokens[i]._pos !== p.pos) {
         this.placeToken(i, p.pos, 120);
@@ -379,36 +448,59 @@ export class UI {
     });
   }
 
+  // Aktionsknöpfe je nach Zustand
+  actionButtons() {
+    const g = this.g;
+    const s = g.s;
+    const p = g.cur;
+    if (s.phase === 'over') return [{ act: 'over', label: s.result === 'win' ? '🏆 Aufstieg' : '🔁 Ergebnis', cls: 'primary' }];
+    if (!p.human || this.app.offlineRunning) return [];
+    if (s.pending && s.pending.pi === 0) return [{ act: 'pending', label: '❗ Entscheidung', cls: 'primary' }];
+    if (s.pending) return [];
+    const hold = this.app.isHolding();
+    if (s.phase === 'roll') {
+      const b = [{ act: 'roll', label: p.jail > 0 ? '🎲 Pasch versuchen' : s.doubles > 0 ? '🎲 Nochmal würfeln' : '🎲 Würfeln', cls: 'primary', dis: hold }];
+      if (p.jail > 0) {
+        b.push({ act: 'jailpay', label: `💶 Kaution ${short(g.jailFee())} €`, dis: !g.canJailPay(0) });
+        if (p.jailCards > 0) b.push({ act: 'jailcard', label: '🎫 Freikarte' });
+      }
+      return b;
+    }
+    if (s.phase === 'end') return [{ act: 'end', label: '✅ Zug beenden', cls: 'primary', dis: hold }];
+    return [];
+  }
+
   renderCenter() {
     const g = this.g;
     const s = g.s;
-    setText($('cityName'), `Stadt ${s.cityNo}: ${s.cityName}`);
-    setText($('eraName'), eraName(s.era));
+    setText($('cityName'), s.cityName);
+    setText($('eraName'), `${citySize(s.level)} · Preise ×${fmt(s.mult)}`);
     setText($('roundNo'), fmt(s.round));
-    setText($('econIdx'), '×' + fmt(g.E));
+    setText($('econIdx'), '×' + s.rentIndex.toFixed(2).replace('.', ','));
     setText($('potVal'), money(s.pot));
-    const p = g.P[s.turn];
-    const paused = this.app.paused;
+    const p = g.cur;
     let info;
-    if (this.app.offlineRunning) info = 'Offline-Fortschritt wird berechnet …';
-    else if (s.pending) info = 'Warte auf deine Entscheidung …';
-    else if (paused) info = '⏸ Pausiert';
-    else if (p.human && !s.settings.autoRoll) info = `<b>Du bist dran!</b> Klick auf Würfeln oder drück die Leertaste.`;
+    if (this.app.offlineRunning) info = 'Willkommen zurück …';
+    else if (s.phase === 'over') info = s.result === 'win' ? '🏆 <b>Du hast die Stadt erobert!</b>' : '💥 <b>Du bist bankrott.</b>';
+    else if (s.pending && s.pending.pi === 0) info = '<b>Deine Entscheidung ist gefragt.</b>';
+    else if (p.human) {
+      if (s.phase === 'end') info = '<b>Du bist dran:</b> kaufen, bauen, beleihen – dann Zug beenden.';
+      else if (p.jail > 0) info = `<b>Du sitzt im Finanzamt</b> (noch ${p.jail} Versuche).`;
+      else info = '<b>Du bist dran!</b> Würfle (Leertaste).';
+    } else if (this.app.paused) info = '⏸ Gegner pausiert';
     else info = `Am Zug: <b>${p.emoji} ${esc(p.name)}</b>${p.jail > 0 ? ' (im Finanzamt)' : ''}`;
     setHTML($('turnInfo'), info);
-    const canRoll = p.human && !s.pending && !this.app.offlineRunning && !paused;
-    $('btnRoll').disabled = !canRoll;
-    const auto = $('btnAuto');
-    auto.classList.toggle('on', s.settings.autoRoll);
-    setText(auto, s.settings.autoRoll ? '🔁 Auto: an' : '🔁 Auto: aus');
-    setText($('btnPause'), paused ? '▶️' : '⏸️');
-    $('btnPause').classList.toggle('on', paused);
+    const btns = this.actionButtons();
+    const sig = JSON.stringify(btns);
+    if ($('actions')._sig !== sig) {
+      $('actions')._sig = sig;
+      $('actions').innerHTML = btns.map((b) => `<button class="btn ${b.cls || ''}" data-act="${b.act}" ${b.dis ? 'disabled' : ''}>${b.label}</button>`).join('');
+    }
+    setText($('btnPause'), this.app.paused ? '▶️' : '⏸️');
+    $('btnPause').classList.toggle('on', this.app.paused);
     const cine = document.querySelector('.hud3d-cam [data-cam="cine"]');
     if (cine) cine.classList.toggle('on', !!s.settings.cinematic);
-    document.querySelectorAll('#speedBtns button').forEach((b) => b.classList.toggle('active', Number(b.dataset.speed) === s.settings.speed));
-
-    const booms = s.booms.map((b) => `<span class="chip ${b.mult > 1 ? 'good' : 'bad'}">${b.mult > 1 ? '📈' : '📉'} ${GROUPS[b.group].name} ×${String(b.mult).replace('.', ',')} · ${b.rounds} R</span>`).join('');
-    setHTML($('booms'), booms);
+    document.querySelectorAll('#speedBtns button[data-speed]').forEach((b) => b.classList.toggle('active', Number(b.dataset.speed) === s.settings.speed));
     const tick = s.log.slice(-3).reverse().map((l) => `<div>${esc(l.t)}</div>`).join('');
     setHTML($('ticker'), tick);
   }
@@ -417,13 +509,15 @@ export class UI {
     const box = $('players');
     box.innerHTML = this.g.P.map((p, i) => `
       <div class="pcard" data-pi="${i}" style="--c:${p.color}">
-        <div class="ph"><span>${p.emoji}</span><span>${esc(p.name)}</span><span class="rank"></span></div>
+        <div class="ph"><span class="pe">${p.emoji}</span><span class="pn">${esc(p.name)}</span><span class="rank"></span></div>
         <div class="nw"></div>
         <div class="row"><span>Bargeld</span><b class="cash"></b></div>
-        <div class="row prow"><span class="dl">Grundstücke</span><b class="props"></b></div>
+        <div class="row"><span>Besitz</span><b class="props"></b></div>
         <div class="badges"></div>
+        <div class="broke">BANKROTT</div>
       </div>`).join('');
     this.pcards = [...box.querySelectorAll('.pcard')];
+    this.pcards.forEach((el) => el.addEventListener('click', () => this.showPlayer(Number(el.dataset.pi))));
   }
 
   renderPlayers() {
@@ -431,30 +525,23 @@ export class UI {
     const rank = g.ranking();
     g.P.forEach((p, i) => {
       const el = this.pcards[i];
-      const r = rank.indexOf(i);
-      el.classList.toggle('active', g.s.turn === i);
+      el.classList.toggle('active', g.s.turn === i && g.s.phase !== 'over');
+      el.classList.toggle('out', p.bankrupt);
       const rk = el.querySelector('.rank');
-      setText(rk, `Platz ${r + 1}`);
-      rk.className = `rank r${r}`;
+      const r = rank.indexOf(i);
+      setText(rk, p.bankrupt ? `raus (R${p.out})` : `Platz ${r + 1}`);
+      rk.className = `rank r${p.bankrupt ? 9 : r}`;
       setText(el.querySelector('.nw'), money(g.netWorth(i)));
       setText(el.querySelector('.cash'), money(p.cash));
       const owned = g.ownedBy(i);
-      el.querySelector('.prow').classList.toggle('debt', p.debt > 0);
-      if (p.debt > 0) {
-        setText(el.querySelector('.dl'), 'Schulden');
-        setText(el.querySelector('.props'), money(p.debt));
-      } else {
-        setText(el.querySelector('.dl'), 'Grundstücke');
-        const lv = owned.reduce((a, fi) => a + g.s.props[fi].level, 0);
-        setText(el.querySelector('.props'), `${owned.length} · ${lv} Stufen`);
-      }
+      const houses = owned.reduce((a, fi) => a + g.s.props[fi].level, 0);
+      setText(el.querySelector('.props'), `${owned.length} Felder · ${houses} 🏠`);
       const b = [];
-      const u = g.underdog(i);
-      if (u > 0.05) b.push(`<span class="badge good" title="Aufholbonus auf Gehalt und passive Erträge">⬆ +${pct(u * BAL.underdogStrength)}</span>`);
-      if (p.effects.streak > 0) b.push(`<span class="badge good" title="Glückssträhne: doppelte Mieten">🔥 ${p.effects.streak} R</span>`);
-      if (p.effects.strike > 0) b.push(`<span class="badge bad" title="Mieterstreik: halbe Mieten">✊ ${p.effects.strike} R</span>`);
       if (p.jail > 0) b.push('<span class="badge bad">🏛️ Finanzamt</span>');
-      if (!p.human) b.push(`<span class="badge" title="NPC-Persönlichkeit">${p.ai.reserve <= 0.2 ? 'risikofreudig' : p.ai.reserve >= 0.4 ? 'vorsichtig' : 'ausgewogen'}</span>`);
+      if (p.jailCards > 0) b.push(`<span class="badge good" title="Freikarte fürs Finanzamt">🎫 ${p.jailCards}</span>`);
+      const full = Object.keys(GROUP_FIELDS).filter((grp) => grp !== 'hub' && grp !== 'util' && g.ownsGroup(i, grp));
+      full.forEach((grp) => b.push(`<span class="badge" title="Komplettes Viertel: ${GROUPS[grp].name}"><i class="dot" style="background:${GROUPS[grp].color}"></i>${GROUPS[grp].name}</span>`));
+      if (!p.human && !p.bankrupt) b.push(`<span class="badge">${g.style(i).label}</span>`);
       setHTML(el.querySelector('.badges'), b.join(''));
     });
   }
@@ -470,150 +557,140 @@ export class UI {
     }
   }
 
-  // ---------- Tab: Besitz ----------
-  renderProps() {
+  // ---------- Besitz verwalten ----------
+  manageHTML() {
     const g = this.g;
-    const me = 0;
-    const owned = g.ownedBy(me).sort((a, b) => a - b);
-    const box = $('tab-props');
-    const sig = owned.join(',') + '|' + g.s.cityNo;
-    if (this.sig.props !== sig || !box.querySelector('.kv')) {
-      this.sig.props = sig;
-      box.innerHTML = `
-        <div class="kv">
-          <span>Gehalt beim Überqueren von Start</span><span data-k="salary"></span>
-          <span>Passive Erträge je Runde</span><span data-k="passive"></span>
-          <span>Maximale Ausbaustufe</span><span data-k="cap"></span>
-          <span>Immobilienwert</span><span data-k="pval"></span>
-        </div>
-        <div class="toolbar">
-          <button class="btn small" data-act="best">⚡ Bestes Upgrade</button>
-          <button class="btn small" data-act="all">🏗️ Alles ausbauen</button>
-          <span class="muted small" data-k="hint"></span>
-        </div>
-        <div>${owned.length ? owned.map((fi) => this.propRowHTML(fi)).join('') : '<p class="muted">Du besitzt noch keine Grundstücke. Lande auf einem freien Feld, um es zu kaufen, oder übernimm fremde Grundstücke.</p>'}</div>`;
-    }
-    const q = (k) => box.querySelector(`[data-k="${k}"]`);
-    setText(q('salary'), money(g.salary(me)));
-    setText(q('passive'), money(g.passiveIncome(me)));
-    const cap = g.levelCap(me);
-    setText(q('cap'), `${cap} (${buildingName(cap)})`);
-    setText(q('pval'), money(g.propertyValue(me)));
-    setText(q('hint'), g.P[me].debt > 0 ? 'Mit Schulden kein Ausbau möglich.' : '');
-    for (const fi of owned) {
-      const row = box.querySelector(`.proprow[data-fi="${fi}"]`);
-      if (!row) continue;
-      const pr = g.s.props[fi];
-      setText(row.querySelector('.pd'), `${buildIcon(pr.level)} ${buildingName(pr.level)} · Stufe ${pr.level}/${cap}${g.isProtected(fi) ? ' · 🛡️ Viertel komplett' : ''}`);
-      setHTML(row.querySelector('.pr'), `Miete <b>${money(g.rentOf(fi))}</b><br><span class="muted">Wert ${money(g.propValue(fi))}</span>`);
-      const btn = row.querySelector('button');
-      if (pr.level >= cap) {
-        setText(btn, 'max');
-        btn.disabled = true;
-      } else {
-        setText(btn, `▲ ${short(g.buildCost(fi, me))} €`);
-        btn.disabled = !g.canBuild(fi, me);
-      }
-    }
+    const owned = g.ownedBy(0);
+    if (!owned.length) return '<p class="muted">Du besitzt noch keine Grundstücke. Lande auf einem freien Feld, um es zu kaufen.</p>';
+    const groups = [...new Set(owned.map((fi) => FIELDS[fi].group))]
+      .sort((a, b) => GROUP_FIELDS[a][0] - GROUP_FIELDS[b][0]);
+    return groups.map((grp) => {
+      const all = GROUP_FIELDS[grp];
+      const mine = all.filter((fi) => g.s.props[fi].owner === 0);
+      const full = mine.length === all.length;
+      const isStreet = grp !== 'hub' && grp !== 'util';
+      return `<div class="grp">
+        <div class="grph"><i class="sw" style="background:${GROUPS[grp].color}"></i><b>${GROUPS[grp].name}</b>
+          <span class="muted small">${mine.length}/${all.length}${full && isStreet ? ' · ⭐ komplett – bebaubar' : ''}</span></div>
+        ${mine.map((fi) => this.propRowHTML(fi)).join('')}
+      </div>`;
+    }).join('');
   }
 
   propRowHTML(fi) {
+    const g = this.g;
     const f = FIELDS[fi];
-    return `<div class="proprow" data-fi="${fi}">
-      <div class="sw" style="background:${GROUPS[f.group].color}"></div>
-      <div><div class="pn">${esc(f.name)}</div><div class="pd"></div></div>
-      <div class="pr"></div>
-      <button class="btn small" data-act="build" data-fi="${fi}"></button>
+    const pr = g.s.props[fi];
+    const btn = (act, label, ok, title) => `<button class="btn small" data-act="${act}" data-fi="${fi}" ${ok ? '' : 'disabled'} title="${title}">${label}</button>`;
+    const street = f.type === 'street';
+    return `<div class="proprow${pr.mortgaged ? ' mort' : ''}" data-fi="${fi}">
+      <div class="pinfo"><div class="pn">${esc(f.name)} <span class="hs">${houseIcons(pr.level)}</span></div>
+        <div class="pd">${pr.mortgaged ? 'beliehen – keine Miete' : `Miete <b>${money(g.rentOf(fi))}</b>`}</div></div>
+      <div class="pbtn">
+        ${street ? btn('build', `🏠+ ${short(g.houseCost(fi, 0))}`, g.canBuild(fi, 0), pr.level >= 4 ? 'Hotel bauen' : 'Haus bauen (gleichmäßig im Viertel)') : ''}
+        ${street ? btn('sell', `🏠− ${short(g.houseCost(fi, 0) * BAL.sellRate)}`, g.canSell(fi, 0), 'Gebäude für 50 % verkaufen') : ''}
+        ${pr.mortgaged
+          ? btn('unmort', `Tilgen ${short(g.unmortgageCost(fi))}`, g.canUnmortgage(fi, 0), 'Hypothek zurückzahlen (+10 % Zinsen)')
+          : btn('mort', `Beleihen +${short(g.mortgageValue(fi))}`, g.canMortgage(fi, 0), 'Hypothek aufnehmen: 50 % des Preises, solange keine Miete')}
+      </div>
     </div>`;
   }
 
-  onPropsClick(e) {
+  onManageClick(e, inModal) {
     const b = e.target.closest('button[data-act]');
+    const g = this.g;
     if (!b) {
       const row = e.target.closest('.proprow');
-      if (row) this.showFieldInfo(Number(row.dataset.fi));
+      if (row && !inModal) this.showFieldInfo(Number(row.dataset.fi));
       return;
     }
-    const g = this.g;
+    const fi = Number(b.dataset.fi);
     const act = b.dataset.act;
-    if (act === 'build') g.build(Number(b.dataset.fi), 0);
-    else if (act === 'best') {
-      if (!AI.autoBuild(g, 0, 0, 1)) this.toast('Kein Ausbau bezahlbar.');
-    } else if (act === 'all') {
-      const n = AI.autoBuild(g, 0, 0, 500);
-      this.toast(n ? `${n} Ausbaustufen gebaut.` : 'Kein Ausbau bezahlbar.');
-    }
+    let ok = false;
+    if (act === 'build') ok = g.build(fi, 0);
+    else if (act === 'sell') ok = g.sellBuilding(fi, 0);
+    else if (act === 'mort') ok = g.mortgage(fi, 0);
+    else if (act === 'unmort') ok = g.unmortgage(fi, 0);
+    else return;
+    if (!ok) this.toast('Das geht gerade nicht.', 'bad');
+    this.sig.props = null;
+    if (inModal && this.debtOpen) this.renderDebt();
+    if (inModal && this.fieldOpen !== undefined) this.showFieldInfo(this.fieldOpen);
+    this.app.save();
     this.render(true);
   }
 
-  // ---------- Tab: Aufstieg ----------
+  renderProps() {
+    const g = this.g;
+    const box = $('tab-props');
+    const sig = JSON.stringify([g.s.props, g.P[0].cash, g.s.rentIndex, g.s.phase]);
+    if (this.sig.props === sig) return;
+    this.sig.props = sig;
+    box.innerHTML = `
+      <div class="kv">
+        <span>Gehalt über Start</span><span>${money(g.salary(0))}</span>
+        <span>Immobilienwert</span><span>${money(g.propertyValue(0))}</span>
+        <span>Offline-Mieten je Stunde</span><span>${money(g.offlinePerHour(0))}</span>
+      </div>
+      <p class="small muted">Bauen nur auf kompletten Vierteln, gleichmäßig verteilt (max. 4 Häuser, dann Hotel).
+      Beleihen bringt sofort Geld, das Feld bringt dann aber keine Miete.</p>
+      ${this.manageHTML()}`;
+  }
+
+  // ---------- Aufstieg ----------
   renderPrestige() {
     const g = this.g;
     const meta = g.s.meta;
     const box = $('tab-prestige');
-    const sig = JSON.stringify(meta.upgrades) + meta.stars + '|' + g.canPrestige() + '|' + g.s.cityNo;
-    if (this.sig.prestige !== sig) {
-      this.sig.prestige = sig;
-      box.innerHTML = `
-        <div class="prestige-box">
-          <h3>🌆 Neue Stadt gründen</h3>
-          <p class="small muted">Ab der <b>Großstadt</b> kannst du weiterziehen: Das Brett wird zurückgesetzt, du erhältst Sterne
-          für dein Vermögen (Platz 1: ×1,5 · Platz 2: ×1,2 · Platz 3: ×1 · Platz 4: ×0,8).
-          Jeder jemals verdiente Stern gibt dauerhaft <b>+2 %</b> auf Miete und Gehalt.</p>
-          <div class="kv">
-            <span>Sterne bei Neugründung</span><span class="big" data-k="gain"></span>
-            <span>Nächster Stern bei Vermögen</span><span data-k="next"></span>
-            <span>Ruhm (Sterne gesamt)</span><span data-k="fame"></span>
-          </div>
-          <button class="btn primary" data-act="prestige" ${g.canPrestige() ? '' : 'disabled'}>${g.canPrestige() ? 'Neue Stadt gründen' : `Verfügbar ab Großstadt (jetzt: ${eraName(g.s.era)})`}</button>
+    const sig = JSON.stringify([meta.upgrades, meta.rp, g.s.level, g.s.phase]);
+    if (this.sig.prestige === sig) return;
+    this.sig.prestige = sig;
+    const gain = g.rebirthGain();
+    box.innerHTML = `
+      <div class="prestige-box">
+        <h3>🚀 Rebirth</h3>
+        <p class="small">Treibe alle Gegner in den Bankrott. Dann ziehst du in eine <b>größere Stadt</b>:
+        gleiches Brett, aber alle Preise, Mieten und Gehälter <b>×${fmt(BAL.cityGrowth)}</b> – und die Gegner werden stärker.
+        Für jeden Sieg gibt es <b>Rebirth-Punkte (RP)</b> für dauerhafte Vorteile.</p>
+        <div class="kv">
+          <span>Jetzt</span><span>Stadt ${g.s.level}: ${esc(g.s.cityName)} (${citySize(g.s.level)})</span>
+          <span>Nächste Stadt</span><span>${esc(cityName(g.s.level + 1))} (${citySize(g.s.level + 1)}, ×${fmt(cityMult(g.s.level + 1))})</span>
+          <span>RP bei Sieg jetzt</span><span class="big">+${gain.total}</span>
         </div>
-        <h3>⭐ Upgrades <span class="muted small">(verfügbar: ${fmt(meta.stars)} Sterne)</span></h3>
-        ${UPGRADES.map((u) => {
-          const l = upgradeLevel(meta, u.id);
-          const maxed = l >= u.max;
-          const cost = upgradeCost(meta, u);
-          return `<div class="upg">
-            <div class="ui">${u.icon}</div>
-            <div><div class="un">${esc(u.name)} <span class="muted small">Stufe ${l}/${u.max}</span></div><div class="ud">${esc(u.desc)}${u.id === 'capital' || u.id === 'estate' ? ' · wirkt ab der nächsten Stadt' : ''}</div></div>
-            <button class="btn small ${maxed ? '' : 'primary'}" data-act="upg" data-id="${u.id}" ${maxed || meta.stars < cost ? 'disabled' : ''}>${maxed ? 'max' : `⭐ ${fmt(cost)}`}</button>
-          </div>`;
-        }).join('')}
-        <p class="small muted">Die NPCs wachsen mit (70 % deiner Upgrades und deines Ruhms), damit es spannend bleibt.</p>`;
-    }
-    const q = (k) => box.querySelector(`[data-k="${k}"]`);
-    setText(q('gain'), `+${fmt(g.prestigeGain())} ⭐`);
-    setText(q('next'), money(g.nextStarAt()));
-    setText(q('fame'), `${fmt(meta.lifetimeStars)} ⭐ → +${pct(meta.lifetimeStars * BAL.fameBonus)}`);
+        <p class="small muted">Grundwert ${gain.base} · Tempo-Bonus ${gain.speed} (Sieg bis Runde 30/45/60) · Besitz-Bonus ${gain.props}. Wer pleitegeht, bekommt 1 RP je bereits besiegtem Gegner und versucht die Stadt erneut.</p>
+      </div>
+      <h3>Vorteile <span class="muted small">(verfügbar: ${fmt(meta.rp)} RP)</span></h3>
+      ${UPGRADES.map((u) => {
+        const l = upgradeLevel(meta, u.id);
+        const maxed = l >= u.max;
+        const cost = upgradeCost(meta, u);
+        const later = ['capital', 'estate', 'lawyer'].includes(u.id);
+        return `<div class="upg">
+          <div class="ui">${u.icon}</div>
+          <div><div class="un">${esc(u.name)} <span class="muted small">Stufe ${l}/${u.max}</span></div><div class="ud">${esc(u.desc)}${later ? ' · ab der nächsten Stadt' : ''}</div></div>
+          <button class="btn small ${maxed ? '' : 'primary'}" data-act="upg" data-id="${u.id}" ${maxed || meta.rp < cost ? 'disabled' : ''}>${maxed ? 'max' : `${fmt(cost)} RP`}</button>
+        </div>`;
+      }).join('')}
+      <p class="small muted">Siege: ${meta.wins} · Niederlagen: ${meta.losses} · Größte Stadt: ${meta.bestLevel}</p>`;
   }
 
   onPrestigeClick(e) {
     const b = e.target.closest('button[data-act]');
-    if (!b) return;
-    const g = this.g;
-    if (b.dataset.act === 'upg') {
-      const u = UPGRADES.find((x) => x.id === b.dataset.id);
-      const meta = g.s.meta;
-      const cost = upgradeCost(meta, u);
-      if (meta.stars >= cost && upgradeLevel(meta, u.id) < u.max) {
-        meta.stars -= cost;
-        meta.upgrades[u.id] = upgradeLevel(meta, u.id) + 1;
-        this.toast(`${u.icon} ${u.name} auf Stufe ${meta.upgrades[u.id]} verbessert.`, 'good');
-        this.app.save();
-      }
-    } else if (b.dataset.act === 'prestige') {
-      const gain = g.prestigeGain();
-      this.showModal('🌆 Neue Stadt gründen?', `
-        <p>Du verlässt <b>${esc(g.s.cityName)}</b> auf <b>Platz ${g.rankOf(0) + 1}</b> mit einem Vermögen von <b>${money(g.netWorth(0))}</b>.</p>
-        <p>Du erhältst <b class="good">+${fmt(gain)} ⭐</b>. Brett, Geld und Grundstücke werden zurückgesetzt, Sterne und Upgrades bleiben.</p>`,
-      [
-        { label: 'Abbrechen' },
-        { label: `Gründen (+${fmt(gain)} ⭐)`, cls: 'primary', onClick: () => this.app.prestige() },
-      ]);
+    if (!b || b.dataset.act !== 'upg') return;
+    const meta = this.g.s.meta;
+    const u = UPGRADES.find((x) => x.id === b.dataset.id);
+    const cost = upgradeCost(meta, u);
+    if (meta.rp >= cost && upgradeLevel(meta, u.id) < u.max) {
+      meta.rp -= cost;
+      meta.upgrades[u.id] = upgradeLevel(meta, u.id) + 1;
+      this.toast(`${u.icon} ${u.name} auf Stufe ${meta.upgrades[u.id]}.`, 'good');
+      this.app.save();
     }
+    this.sig.prestige = null;
     this.render(true);
   }
 
-  // ---------- Tab: Statistik ----------
+  // ---------- Statistik ----------
   renderStats() {
     const g = this.g;
     const now = performance.now();
@@ -622,18 +699,16 @@ export class UI {
       this.drawChart();
     }
     const meta = g.s.meta;
-    const rows = g.P.map((p, i) => `<tr><td>${p.emoji} ${esc(p.name)}</td><td>${short(p.stats.rentIn)}</td><td>${short(p.stats.rentOut)}</td><td>${short(p.stats.salary)}</td><td>${short(p.stats.passive)}</td><td>${p.stats.takeovers}</td><td>${p.stats.cards}</td></tr>`).join('');
+    const rows = g.P.map((p) => `<tr><td>${p.emoji} ${esc(p.short)}</td><td>${short(p.stats.rentIn)}</td><td>${short(p.stats.rentOut)}</td><td>${short(p.stats.salary)}</td><td>${p.stats.bought}</td><td>${p.stats.built}</td><td>${p.stats.takeovers}</td></tr>`).join('');
     setHTML($('statsBody'), `
-      <div class="legend">${g.P.map((p) => `<span><i style="background:${p.color}"></i>${esc(p.name)}</span>`).join('')}<span class="muted">(Vermögen, logarithmisch)</span></div>
-      <table class="st"><tr><th>Spieler</th><th>Miete +</th><th>Miete −</th><th>Gehalt</th><th>Passiv</th><th>Übern.</th><th>Karten</th></tr>${rows}</table>
+      <div class="legend">${g.P.map((p) => `<span><i style="background:${p.color}"></i>${esc(p.short)}</span>`).join('')}<span class="muted">(Vermögen je Runde)</span></div>
+      <table class="st"><tr><th>Spieler</th><th>Miete +</th><th>Miete −</th><th>Gehalt</th><th>Käufe</th><th>Bauten</th><th>Übern.</th></tr>${rows}</table>
       <h3 style="margin-top:12px">Gesamt</h3>
       <div class="kv">
-        <span>Gegründete Städte</span><span>${meta.cities + 1}</span>
+        <span>Siege / Niederlagen</span><span>${meta.wins} / ${meta.losses}</span>
+        <span>Größte Stadt</span><span>${meta.bestLevel} (${citySize(meta.bestLevel)})</span>
         <span>Runden insgesamt</span><span>${fmt(meta.totalRounds)}</span>
-        <span>Bestes Vermögen</span><span>${money(meta.bestNW)}</span>
-        <span>Gezogene Karten</span><span>${fmt(meta.stats.cards)}</span>
-        <span>Deine Übernahmen</span><span>${fmt(meta.stats.takeovers)}</span>
-        <span>Sterne gesamt</span><span>${fmt(meta.lifetimeStars)}</span>
+        <span>RP insgesamt verdient</span><span>${fmt(meta.totalRP)}</span>
       </div>`);
   }
 
@@ -655,22 +730,20 @@ export class UI {
       ctx.fillText('Noch zu wenige Daten …', 10, 20);
       return;
     }
-    let lo = Infinity;
-    let hi = -Infinity;
-    hist.nw.forEach((a) => a.forEach((v) => { const l = Math.log10(Math.max(1, v)); lo = Math.min(lo, l); hi = Math.max(hi, l); }));
-    if (hi - lo < 1) hi = lo + 1;
+    let hi = 1;
+    hist.nw.forEach((a) => a.forEach((v) => { hi = Math.max(hi, v); }));
     const padL = 46;
     const padB = 18;
     const X = (i) => padL + (i / (n - 1)) * (w - padL - 6);
-    const Y = (v) => 6 + (1 - (Math.log10(Math.max(1, v)) - lo) / (hi - lo)) * (h - padB - 6);
+    const Y = (v) => 6 + (1 - v / hi) * (h - padB - 6);
     ctx.strokeStyle = 'rgba(255,255,255,.08)';
     ctx.fillStyle = '#94a3bd';
     ctx.font = '10px system-ui';
-    const stepL = Math.max(1, Math.ceil((hi - lo) / 5));
-    for (let l = Math.ceil(lo); l <= hi; l += stepL) {
-      const y = 6 + (1 - (l - lo) / (hi - lo)) * (h - padB - 6);
+    for (let k = 0; k <= 4; k++) {
+      const v = (hi * k) / 4;
+      const y = Y(v);
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w, y); ctx.stroke();
-      ctx.fillText(short(Math.pow(10, l)), 4, y + 3);
+      ctx.fillText(short(v), 4, y + 3);
     }
     ctx.fillText(`Runde ${hist.r[0]}`, padL, h - 4);
     const lastLabel = `Runde ${hist.r[n - 1]}`;
@@ -684,7 +757,6 @@ export class UI {
     });
   }
 
-  // ---------- Tab: Protokoll ----------
   renderLog() {
     const g = this.g;
     const html = g.s.log.slice().reverse().map((l) => {
@@ -694,24 +766,21 @@ export class UI {
     setHTML($('logList'), html || '<p class="muted">Noch keine Ereignisse.</p>');
   }
 
-  // ---------- Tab: Optionen ----------
+  // ---------- Optionen ----------
   buildOptions() {
     const box = $('tab-options');
+    if (box._built) return;
+    box._built = true;
     const sw = (k, label, desc) => `<div class="opt"><div><div>${label}</div><div class="small muted">${desc}</div></div>
       <label class="switch"><input type="checkbox" data-set="${k}"><span></span></label></div>`;
     box.innerHTML = `
       <h3>Ansicht</h3>
-      ${sw('view3d', '3D-Spielbrett', 'Dreidimensionales Brett mit Modellen; frei drehbar')}
-      ${sw('cinematic', 'Kamerafahrten', 'Kamera folgt Würfen, gezogenen Karten und Käufen (kurze Spielpause)')}
-      <h3 style="margin-top:14px">Autopilot</h3>
-      ${sw('autoRoll', 'Automatisch würfeln', 'Idle-Modus: deine Züge laufen von selbst')}
-      ${sw('autoBuy', 'Automatisch kaufen', 'Sonst fragt das Spiel bei jedem freien Grundstück')}
-      ${sw('autoTakeover', 'Automatisch übernehmen', 'Sonst fragt das Spiel bei Übernahme-Gelegenheiten')}
-      ${sw('autoBuild', 'Automatisch ausbauen', 'Baut nach bestem Ertrag pro Euro aus')}
-      <div class="opt"><div><div>Bargeldreserve</div><div class="small muted">Anteil, den der Autopilot nicht ausgibt: <b data-k="res"></b></div></div>
-        <input type="range" min="0" max="80" step="5" data-set="reservePct"></div>
+      ${sw('view3d', '3D-Spielbrett', 'Dreidimensionales Brett mit Figuren, Häusern und Charakteren')}
+      ${sw('cinematic', 'Kamerafahrten', 'Kamera folgt Würfen, Karten, Käufen und Bankrotten')}
+      <h3 style="margin-top:14px">Spiel</h3>
+      ${sw('autoEnd', 'Zug automatisch beenden', 'Beendet deinen Zug nach 3 Sekunden, wenn du nichts mehr tust')}
       <h3 style="margin-top:14px">Spielstand</h3>
-      <p class="small muted">Wird automatisch im Browser gespeichert. Offline-Fortschritt: bis zu <b data-k="off"></b>.</p>
+      <p class="small muted">Wird automatisch im Browser gespeichert. Während du weg bist, kassierst du pro Stunde einmal die Miete jedes deiner Grundstücke – bis zu <b data-k="off"></b>.</p>
       <div class="toolbar">
         <button class="btn small" data-act="export">📤 Exportieren</button>
         <button class="btn small" data-act="import">📥 Importieren</button>
@@ -721,15 +790,10 @@ export class UI {
     box.addEventListener('change', (e) => {
       const k = e.target.dataset.set;
       if (!k) return;
-      const s = this.g.s.settings;
-      if (e.target.type === 'checkbox') s[k] = e.target.checked;
-      else s[k] = Number(e.target.value) / 100;
+      this.g.s.settings[k] = e.target.checked;
       if (k === 'view3d') this.applyView();
       this.app.save();
       this.render(true);
-    });
-    box.addEventListener('input', (e) => {
-      if (e.target.dataset.set === 'reservePct') setText(box.querySelector('[data-k="res"]'), `${e.target.value} %`);
     });
     box.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
@@ -746,7 +810,7 @@ export class UI {
         ]);
       } else if (act === 'help') this.showHelp();
       else if (act === 'reset') {
-        this.showModal('🗑️ Alles zurücksetzen?', '<p>Dein gesamter Fortschritt inklusive Sterne und Upgrades wird gelöscht.</p>', [
+        this.showModal('🗑️ Alles zurücksetzen?', '<p>Dein gesamter Fortschritt inklusive Rebirth-Punkten und Vorteilen wird gelöscht.</p>', [
           { label: 'Abbrechen' },
           { label: 'Endgültig löschen', cls: 'danger', onClick: () => this.app.hardReset() },
         ]);
@@ -757,19 +821,16 @@ export class UI {
   renderOptions() {
     const box = $('tab-options');
     const s = this.g.s.settings;
-    box.querySelectorAll('input[data-set]').forEach((inp) => {
-      if (document.activeElement === inp) return;
-      if (inp.type === 'checkbox') inp.checked = !!s[inp.dataset.set];
-      else inp.value = Math.round(s[inp.dataset.set] * 100);
-    });
-    setText(box.querySelector('[data-k="res"]'), `${Math.round(s.reservePct * 100)} %`);
+    box.querySelectorAll('input[data-set]').forEach((inp) => { inp.checked = !!s[inp.dataset.set]; });
     setText(box.querySelector('[data-k="off"]'), `${offlineHours(this.g.s.meta)} Stunden`);
   }
 
   // ---------- Dialoge ----------
-  showModal(title, html, buttons = [{ label: 'OK' }], dismissable = true) {
+  showModal(title, html, buttons = [{ label: 'OK' }], dismissable = true, cls = '') {
     this.modalDismissable = dismissable;
-    setText($('modalTitle'), '');
+    this.debtOpen = false;
+    this.fieldOpen = undefined;
+    $('modal').className = `modal ${cls}`;
     $('modalTitle').innerHTML = title;
     $('modalBody').innerHTML = html;
     const bb = $('modalButtons');
@@ -778,137 +839,236 @@ export class UI {
       const el = document.createElement('button');
       el.className = `btn ${b.cls || ''}`;
       el.innerHTML = b.label;
+      el.disabled = !!b.disabled;
+      if (b.id) el.id = b.id;
       el.addEventListener('click', () => {
-        if (b.keepOpen) { b.onClick && b.onClick(); return; }
+        if (b.keepOpen) { if (b.onClick) b.onClick(); return; }
         this.closeModal();
         if (b.onClick) b.onClick();
       });
       bb.appendChild(el);
     });
-    $('modal').classList.remove('hidden');
-    const primary = bb.querySelector('.primary') || bb.lastChild;
+    const primary = bb.querySelector('.primary:not(:disabled)') || bb.lastChild;
     if (primary) primary.focus();
   }
 
   closeModal() {
     $('modal').classList.add('hidden');
-    this.modalOpen = null;
+    this.debtOpen = false;
+    this.fieldOpen = undefined;
+  }
+
+  isModalOpen() { return !$('modal').classList.contains('hidden'); }
+
+  fieldCardHTML(fi, pi = 0) {
+    const g = this.g;
+    const f = FIELDS[fi];
+    const color = GROUPS[f.group].color;
+    const own = g.s.props[fi].owner;
+    const o = own >= 0 ? own : pi;
+    let table = '';
+    if (f.type === 'street') {
+      const plain = g.baseRent(fi) * g.mult * g.mods(o).rent * g.s.rentIndex;
+      const rows = [
+        ['Miete', plain], ['mit komplettem Viertel', plain * BAL.groupRentMult],
+        ['mit 1 Haus', plain * BAL.levelMult[1]], ['mit 2 Häusern', plain * BAL.levelMult[2]],
+        ['mit 3 Häusern', plain * BAL.levelMult[3]], ['mit 4 Häusern', plain * BAL.levelMult[4]],
+        [`mit ${buildingName(5, g.s.level)}`, plain * BAL.levelMult[5]],
+      ];
+      const lv = g.s.props[fi].level;
+      const cur = own < 0 ? -1 : lv > 0 ? lv + 1 : g.ownsGroup(own, f.group) ? 1 : 0;
+      table = `<div class="kv deed">${rows.map(([k, v], i) => `<span class="${cur === i ? 'cur' : ''}">${k}</span><span class="${cur === i ? 'cur' : ''}">${money(Math.round(v))}</span>`).join('')}
+        <span>Hauskosten</span><span>${money(g.houseCost(fi, o))}</span>
+        <span>Hypothek</span><span>${money(g.mortgageValue(fi))}</span></div>`;
+    } else if (f.type === 'hub') {
+      table = `<div class="kv deed">${BAL.hubRent.map((r, i) => `<span>${i + 1} Logistik-Feld${i ? 'er' : ''}</span><span>${money(r * g.mult * g.s.rentIndex)}</span>`).join('')}
+        <span>Hypothek</span><span>${money(g.mortgageValue(fi))}</span></div>`;
+    } else {
+      table = `<div class="kv deed"><span>1 Versorger</span><span>${BAL.utilMult[0]}× Augenzahl × ${fmt(g.mult)}</span>
+        <span>beide Versorger</span><span>${BAL.utilMult[1]}× Augenzahl × ${fmt(g.mult)}</span>
+        <span>Hypothek</span><span>${money(g.mortgageValue(fi))}</span></div>`;
+    }
+    return `<div class="deedcard"><div class="deedhead" style="background:${color}">
+      <small>${esc(GROUPS[f.group].name)}</small><b>${esc(f.name)}</b></div>${table}</div>`;
   }
 
   showPending(pd) {
     const g = this.g;
-    const f = FIELDS[pd.fi];
-    const color = GROUPS[f.group].color;
+    if (!g.s.pending || g.s.pending !== pd) return;
     const p = g.P[pd.pi];
+    const R = (c) => () => this.app.resolve(c);
     if (pd.type === 'buy') {
+      const f = FIELDS[pd.fi];
+      const grp = f.group;
+      const have = g.countOwned(0, grp);
+      const total = GROUP_FIELDS[grp].length;
+      const blocks = g.active().some((o) => o !== 0 && g.countOwned(o, grp) === total - 1);
       this.showModal(`🏠 ${esc(f.name)} kaufen?`, `
-        <div class="fieldhead" style="background:${color}"></div>
-        <p>${esc(GROUPS[f.group].name)} · Preis <b>${money(pd.price)}</b></p>
-        <p class="small muted">Grundmiete ${money(g.rentAt(pd.fi, 0, 7, pd.pi))} · Dein Bargeld ${money(p.cash)}</p>`,
+        ${this.fieldCardHTML(pd.fi)}
+        <p>Preis <b>${money(pd.price)}</b> · Dein Bargeld ${money(p.cash)}</p>
+        ${have ? `<p class="small good">Du besitzt schon ${have}/${total} Felder dieses Viertels${have === total - 1 ? ' – damit wäre es komplett!' : '.'}</p>` : ''}
+        ${blocks ? '<p class="small bad">Ein Gegner braucht nur noch dieses Feld für sein Viertel!</p>' : ''}`,
       [
-        { label: 'Nicht kaufen', onClick: () => this.app.resolvePending(false) },
-        { label: `Kaufen für ${money(pd.price)}`, cls: 'primary', onClick: () => this.app.resolvePending(true) },
+        { label: 'Nicht kaufen', onClick: R('skip') },
+        { label: `Kaufen für ${money(pd.price)}`, cls: 'primary', onClick: R('buy'), disabled: p.cash < pd.price },
       ], false);
-    } else {
-      const hostile = g.isProtected(pd.fi);
-      this.showModal(`${hostile ? '⚔️ Feindliche' : '🤝'} Übernahme von ${esc(f.name)}?`, `
-        <div class="fieldhead" style="background:${color}"></div>
-        <p>Besitzer: <b>${esc(g.P[pd.owner].name)}</b> · ${buildIcon(g.s.props[pd.fi].level)} ${buildingName(g.s.props[pd.fi].level)}</p>
-        <p>Übernahmepreis <b>${money(pd.price)}</b> (${hostile ? '300' : '150'} % des Werts)</p>
-        <p class="small muted">Aktuelle Miete ${money(g.rentOf(pd.fi))} · Dein Bargeld ${money(p.cash)}</p>`,
+      if (p.cash < pd.price) $('modalBody').insertAdjacentHTML('beforeend', '<p class="small muted">Zu wenig Bargeld – beleihe oder verkaufe erst etwas im Tab „Besitz“, oder verzichte.</p>');
+    } else if (pd.type === 'takeover') {
+      const f = FIELDS[pd.fi];
+      this.showModal(`🤝 ${esc(f.name)} übernehmen?`, `
+        ${this.fieldCardHTML(pd.fi)}
+        <p>${esc(g.P[pd.owner].name)} besitzt das Viertel nicht komplett. Du kannst das Feld für <b>${money(pd.price)}</b> (160 % des Werts) übernehmen – das Geld geht an ${esc(g.P[pd.owner].short)}.</p>
+        <p class="small muted">Dein Bargeld ${money(p.cash)}</p>`,
       [
-        { label: 'Ablehnen', onClick: () => this.app.resolvePending(false) },
-        { label: `Übernehmen für ${money(pd.price)}`, cls: 'primary', onClick: () => this.app.resolvePending(true) },
+        { label: 'Nein danke', onClick: R('skip') },
+        { label: `Übernehmen für ${money(pd.price)}`, cls: 'primary', onClick: R('takeover') },
       ], false);
+    } else if (pd.type === 'tax') {
+      this.showModal('🧾 Einkommensteuer', `
+        <p>Wähle, wie du zahlst:</p>
+        <div class="kv"><span>Pauschale</span><span>${money(pd.fixed)}</span><span>10 % deines Vermögens</span><span>${money(pd.pct)}</span></div>
+        <p class="small muted">Steuern landen im Stadtfest-Topf.</p>`,
+      [
+        { label: `Pauschale ${money(pd.fixed)}`, cls: pd.fixed <= pd.pct ? 'primary' : '', onClick: R('fixed') },
+        { label: `10 %: ${money(pd.pct)}`, cls: pd.pct < pd.fixed ? 'primary' : '', onClick: R('pct') },
+      ], false);
+    } else if (pd.type === 'choice') {
+      this.showModal(`${pd.deck === 'chance' ? '❓' : '📰'} ${esc(pd.title)}`, `<div class="cardbig deck-${pd.deck}"><p>${esc(pd.text)}</p></div>`,
+        pd.options.map((o, i) => ({ label: esc(o.label), cls: i === 0 ? 'primary' : '', disabled: o.ok === false, onClick: R(o.id) })), false);
+    } else if (pd.type === 'debt') {
+      this.showDebt();
     }
+  }
+
+  showDebt() {
+    const pd = this.g.s.pending;
+    this.showModal('💸 Zahlung fällig', '<div id="debtBody"></div>', [
+      { label: '💥 Bankrott erklären', cls: 'danger', onClick: () => this.confirmBankrupt() },
+      { label: 'Bezahlen', cls: 'primary', id: 'btnPayDebt', keepOpen: true, onClick: () => { this.app.resolve('pay'); if (!this.g.s.pending) this.closeModal(); } },
+    ], false);
+    this.debtOpen = true;
+    this.renderDebt(pd);
+  }
+
+  renderDebt() {
+    const g = this.g;
+    const pd = g.s.pending;
+    if (!pd || pd.type !== 'debt') { this.closeModal(); return; }
+    const p = g.P[pd.pi];
+    const to = pd.list.map((x) => (typeof x.to === 'number' ? g.P[x.to].short : x.to === 'pot' ? 'Topf' : 'Bank')).join(', ');
+    setHTML($('debtBody'), `
+      <p>Du musst <b>${money(pd.total)}</b> zahlen (${esc(pd.reason)} an ${esc(to)}), hast aber nur <b class="${p.cash < pd.total ? 'bad' : 'good'}">${money(p.cash)}</b>.</p>
+      <p class="small muted">Verkaufe Häuser oder beleihe Grundstücke, bis das Geld reicht. Maximal möglich: ${money(g.liquidValue(pd.pi))}.</p>
+      ${this.manageHTML()}`);
+    const btn = $('btnPayDebt');
+    if (btn) btn.disabled = p.cash < pd.total;
+  }
+
+  confirmBankrupt() {
+    this.showModal('💥 Wirklich Bankrott erklären?', '<p>Du verlierst diese Stadt und alle Grundstücke. Du kannst sie danach neu versuchen.</p>', [
+      { label: 'Zurück', onClick: () => this.showDebt() },
+      { label: 'Bankrott', cls: 'danger', onClick: () => this.app.resolve('bankrupt') },
+    ], false);
+  }
+
+  showOver() {
+    const g = this.g;
+    const s = g.s;
+    if (s.phase !== 'over') return;
+    if (s.result === 'win') {
+      const gain = g.rebirthGain();
+      const next = s.level + 1;
+      this.showModal('🏆 Die Stadt gehört dir!', `
+        <p>Alle Gegner sind bankrott. Du hast <b>${esc(s.cityName)}</b> in <b>${s.round} Runden</b> erobert.</p>
+        <div class="kv">
+          <span>Grundwert</span><span>+${gain.base} RP</span>
+          <span>Tempo-Bonus</span><span>+${gain.speed} RP</span>
+          <span>Besitz-Bonus</span><span>+${gain.props} RP</span>
+          <span><b>Rebirth-Punkte</b></span><span class="big good">+${gain.total} RP</span>
+        </div>
+        <p>Nächste Stadt: <b>${esc(cityName(next))}</b> – eine ${citySize(next)}. Alle Preise <b>×${fmt(cityMult(next))}</b>, die Gegner sind stärker.</p>`,
+      [{ label: `🚀 Rebirth (+${gain.total} RP)`, cls: 'primary', onClick: () => this.app.rebirth() }], false, 'win');
+    } else {
+      const c = g.consolationGain();
+      this.showModal('💥 Bankrott', `
+        <p>Du bist in <b>${esc(s.cityName)}</b> pleitegegangen (Runde ${s.round}).</p>
+        <p>${c ? `Trostpreis: <b>+${c} RP</b> für ${c} besiegte Gegner.` : 'Kein Gegner wurde besiegt – diesmal keine RP.'}</p>
+        <p class="small muted">Tipp: Kauf früh, baue auf kompletten Vierteln Häuser (die 3. Stufe lohnt sich am meisten) und halte Bargeld als Reserve.</p>`,
+      [{ label: `🔁 Stadt neu versuchen${c ? ` (+${c} RP)` : ''}`, cls: 'primary', onClick: () => this.app.retry() }], false, 'lose');
+    }
+  }
+
+  showCharacterPicker(title, onPick, subtitle = '') {
+    const cur = this.g ? this.g.s.meta.character : 'max';
+    const html = `${subtitle}<div class="charpick">${CHARACTERS.map((c) => `
+      <button class="char ${c.id === cur ? 'sel' : ''}" data-id="${c.id}" style="--c:${c.color}">
+        <span class="ce">${c.emoji}</span><b>${esc(c.name)}</b><small>${esc(c.desc)}</small>
+      </button>`).join('')}</div>`;
+    this.showModal(title, html, [], false, 'wide');
+    $('modalBody').querySelectorAll('.char').forEach((b) => b.addEventListener('click', () => {
+      this.closeModal();
+      onPick(b.dataset.id);
+    }));
+  }
+
+  showPlayer(pi) {
+    const g = this.g;
+    const p = g.P[pi];
+    const owned = g.ownedBy(pi);
+    this.showModal(`${p.emoji} ${esc(p.name)}`, `
+      <div class="kv">
+        <span>Vermögen</span><span>${money(g.netWorth(pi))}</span>
+        <span>Bargeld</span><span>${money(p.cash)}</span>
+        <span>Grundstücke</span><span>${owned.length}</span>
+        ${p.human ? '' : `<span>Spielweise</span><span>${g.style(pi).label}</span>`}
+        <span>Mieten kassiert / gezahlt</span><span>${short(p.stats.rentIn)} / ${short(p.stats.rentOut)}</span>
+      </div>
+      <div class="chips">${owned.map((fi) => `<span class="chip" style="border-color:${GROUPS[FIELDS[fi].group].color}">${esc(FIELDS[fi].name)} ${houseIcons(g.s.props[fi].level)}${g.s.props[fi].mortgaged ? ' (beliehen)' : ''}</span>`).join('') || '<span class="muted">keine</span>'}</div>`);
   }
 
   showFieldInfo(fi) {
     const g = this.g;
-    if (g.s.pending) return;
+    if (g.s.pending && g.s.pending.pi === 0) { this.showPending(g.s.pending); return; }
     const f = FIELDS[fi];
     const pr = g.s.props[fi];
-    const desc = {
-      start: 'Wer Start überquert oder darauf landet, kassiert sein Gehalt. Das Gehalt wächst mit dem Konjunkturindex und ist für Spieler unter dem Durchschnitt höher.',
-      chance: 'Zieh eine Chance-Karte. Wer hinten liegt, zieht öfter gute Karten (Risikokapital, Kartellamt, Aufholjagd …).',
-      event: 'Zieh eine Stadtereignis-Karte. Wer hinten liegt, zieht öfter gute Karten.',
-      tax: f.taxKind === 'income' ? 'Zahle 10 % deines Bargelds in den Stadtfest-Topf.' : 'Zahle 3 % deines Vermögens in den Stadtfest-Topf.',
-      jail: 'Nur zu Besuch. Wer zur Steuerprüfung muss, sitzt hier bis zu 3 Züge, außer er würfelt einen Pasch oder zahlt die Kaution.',
-      gotojail: 'Ab ins Finanzamt!',
-      festival: `Wer hier landet, gewinnt den gesamten Stadtfest-Topf: aktuell ${money(g.s.pot)}.`,
-    };
     if (!pr) {
-      this.showModal(`${f.icon || ''} ${esc(f.name)}`, `<p>${desc[f.type] || ''}</p>`);
+      let d = FIELD_DESC[f.type] || '';
+      if (f.type === 'festival') d = `Steuern und Strafen landen im Topf. Wer hier landet, gewinnt ihn: aktuell <b>${money(g.s.pot)}</b>.`;
+      if (f.type === 'tax') d = f.taxKind === 'income' ? `Zahle ${money(BAL.incomeTaxFixed * g.mult)} oder 10 % deines Vermögens – du entscheidest.` : `Zahle ${money(BAL.wealthTax * g.mult)} in den Stadtfest-Topf.`;
+      if (f.type === 'start') d = `Wer über Start zieht, kassiert ${money(g.salary(0))} Gehalt.`;
+      if (f.type === 'jail') d += ` Kaution: ${money(g.jailFee())}.`;
+      this.showModal(`${f.icon || ''} ${esc(f.name)}`, `<p>${d}</p>`);
       return;
     }
     const owner = pr.owner;
-    const color = GROUPS[f.group].color;
-    const lines = [];
-    if (owner < 0) {
-      lines.push(`<p>Frei · Kaufpreis <b>${money(g.buyPrice(fi, 0))}</b></p>`);
-    } else {
-      const cap = g.levelCap(owner);
-      lines.push(`<p>Besitzer: <b>${g.P[owner].emoji} ${esc(g.P[owner].name)}</b>${g.isProtected(fi) ? ' · 🛡️ Viertel komplett (doppelte Miete, Schutz vor normaler Übernahme)' : ''}</p>`);
-      lines.push(`<div class="kv">
-        <span>Gebäude</span><span>${buildIcon(pr.level)} ${buildingName(pr.level)} (Stufe ${pr.level}/${cap})</span>
-        <span>Miete</span><span>${money(g.rentOf(fi))}</span>
-        <span>Passiver Ertrag je Runde</span><span>${money(g.rentOf(fi) * BAL.passiveRate)}</span>
-        <span>Wert</span><span>${money(g.propValue(fi))}</span>
-        <span>Übernahmepreis</span><span>${money(g.takeoverPrice(fi))}</span>
-        ${pr.level < cap ? `<span>Nächste Stufe: ${buildingName(pr.level + 1)}</span><span>${money(g.buildCost(fi, owner))}</span>
-        <span>Miete danach</span><span>${money(g.rentAt(fi, pr.level + 1))}</span>` : ''}
-      </div>`);
-    }
-    if (f.type === 'hub') lines.push('<p class="small muted">Logistik-Hubs: Miete steigt mit der Anzahl der Hubs eines Besitzers (×1 / ×2 / ×3,5 / ×6).</p>');
-    if (f.type === 'util') lines.push('<p class="small muted">Versorger: Miete hängt von der Augenzahl ab, ×2,5 wenn man beide besitzt.</p>');
-    const m = g.boomMult(f.group);
-    if (m !== 1) lines.push(`<p class="${m > 1 ? 'good' : 'bad'}">${m > 1 ? '📈 Sektorboom' : '📉 Krise'}: Miete ×${String(m).replace('.', ',')}</p>`);
-    const buttons = [{ label: 'Schließen' }];
-    if (owner === 0 && pr.level < g.levelCap(0)) {
-      buttons.push({
-        label: `▲ Ausbauen (${short(g.buildCost(fi, 0))} €)`,
-        cls: 'primary',
-        keepOpen: true,
-        onClick: () => {
-          if (g.build(fi, 0)) { this.render(true); this.showFieldInfo(fi); } else this.toast('Nicht genug Geld (oder Schulden offen).', 'bad');
-        },
-      });
-    }
-    this.showModal(`<span style="color:${color}">■</span> ${esc(f.name)} <span class="muted small">${esc(GROUPS[f.group].name)}</span>`, lines.join(''), buttons);
+    let head = owner < 0 ? `<p>Frei · Kaufpreis <b>${money(g.buyPrice(fi, 0))}</b></p>`
+      : `<p>Besitzer: <b>${g.P[owner].emoji} ${esc(g.P[owner].name)}</b>${pr.mortgaged ? ' · <span class="bad">beliehen</span>' : ''}${g.isProtected(fi) ? ' · 🛡️ geschützt' : ` · Übernahme möglich für ${money(g.takeoverPrice(fi))}`}</p>`;
+    if (owner >= 0) head += `<p>Aktuelle Miete: <b>${money(g.rentOf(fi))}</b> ${pr.level ? houseIcons(pr.level) : ''}</p>`;
+    this.showModal(`${esc(f.name)}`, `${this.fieldCardHTML(fi)}${head}${owner === 0 ? this.propRowHTML(fi) : ''}`);
+    this.fieldOpen = fi;
   }
 
   showHelp() {
-    this.showModal('🏙️ So funktioniert BusinessCity', `
-      <p><b>Würfeln, kaufen, ausbauen, kassieren.</b> Du spielst gegen 3 Unternehmer. Das Spiel läuft automatisch weiter, auch wenn du nicht da bist.</p>
-      <p>📈 <b>Konjunkturindex:</b> Jede Runde steigen alle Preise, Mieten und Gehälter um 1 %. Grundstücke werden immer wertvoller, und Investieren lohnt sich.</p>
-      <p>🏗️ <b>Ausbau:</b> Jede Stufe vervielfacht die Miete. Mit jeder neuen Stadtstufe (Dorf → Kleinstadt → … → Kosmopolis) wird eine höhere Ausbaustufe freigeschaltet.</p>
-      <p>💸 <b>Niemand geht pleite:</b> Fehlt Geld, gibt die Bank einen Kredit. Mieten sind auf 30 % des Vermögens gedeckelt.</p>
-      <p>🃏 <b>Aufholjagd:</b> Wer hinten liegt, zieht öfter gute Karten und bekommt einen Aufholbonus auf Gehalt und Erträge.</p>
-      <p>🤝 <b>Übernahmen:</b> Landest du auf fremdem Grund, kannst du ihn für 150 % übernehmen. Komplette Viertel sind geschützt, außer gegen Spieler unter dem Durchschnitt (feindliche Übernahme für 300 %).</p>
-      <p>⭐ <b>Neue Stadt:</b> Ab der Großstadt kannst du eine neue Stadt gründen und Sterne für dauerhafte Upgrades erhalten.</p>
-      <p class="small muted">Tipp: Klick auf ein Feld für Details. Leertaste = würfeln im manuellen Modus.</p>`,
+    this.showModal('🏙️ So spielst du BusinessCity', `
+      <p><b>Würfeln, kaufen, bauen, kassieren</b> – nach klassischen Brettspielregeln gegen 3 Computergegner.</p>
+      <p>🎲 <b>Dein Zug:</b> Würfeln, auf freien Feldern entscheiden, ob du kaufst. Bei einem Pasch würfelst du nochmal (dreimal Pasch = Finanzamt). Danach bauen/beleihen und „Zug beenden“.</p>
+      <p>🏠 <b>Bauen:</b> Wer ein komplettes Viertel besitzt, kassiert doppelte Miete und darf gleichmäßig Häuser bauen – bis zu 4 Häuser, dann ein Hotel.</p>
+      <p>💸 <b>Bankrott:</b> Wer eine Zahlung nicht leisten kann, muss Häuser verkaufen oder Grundstücke beleihen – reicht das nicht, ist er raus. Seine Grundstücke werden wieder frei.</p>
+      <p>🤝 <b>Übernahmen:</b> Landest du auf einem fremden Feld, dessen Viertel nicht komplett ist, darfst du es für 160 % übernehmen.</p>
+      <p>🃏 <b>Karten:</b> Wer hinten liegt, zieht öfter gute Karten. Manche Karten lassen dich entscheiden.</p>
+      <p>📈 <b>Mietspiegel:</b> Ab Runde 25 steigen alle Mieten jede Runde um 4 % – jede Partie findet ein Ende.</p>
+      <p>🚀 <b>Rebirth:</b> Bist du als Letzte*r übrig, ziehst du in eine größere Stadt (Preise ×2,5) und bekommst Rebirth-Punkte für dauerhafte Vorteile.</p>
+      <p>🌙 <b>Idle:</b> Während du weg bist, kassierst du einen Teil deiner Mieten.</p>
+      <p class="small muted">Tipp: Felder anklicken zeigt die Besitzurkunde. Leertaste = Würfeln / Zug beenden.</p>`,
     [{ label: 'Los geht\'s!', cls: 'primary' }]);
   }
 
   showOffline(sum) {
-    const s = this.g.s;
-    this.showModal('🌙 Während du weg warst …', `
-      <p>Du warst <b>${duration(sum.elapsed)}</b> weg${sum.capped ? ` (angerechnet: ${duration(sum.used)})` : ''}. In der Zeit wurden <b>${fmt(sum.rounds)} Runden</b> gespielt.</p>
-      <div class="kv">
-        <span>Dein Vermögen vorher</span><span>${money(sum.nwBefore)}</span>
-        <span>Dein Vermögen jetzt</span><span class="good">${money(sum.nwAfter)}</span>
-        <span>Platz</span><span>${sum.rankBefore + 1} → ${sum.rankAfter + 1}</span>
-        ${sum.eras ? `<span>Neue Stadtstufen</span><span>${sum.eras} → ${eraName(s.era)}</span>` : ''}
-      </div>
-      ${sum.capped ? `<p class="small muted">Mit dem Upgrade „Nachtschicht“ wird mehr Offline-Zeit angerechnet.</p>` : ''}`,
-    [{ label: 'Weiter', cls: 'primary' }]);
-  }
-
-  showProgress(text, frac) {
-    if ($('modal').classList.contains('hidden') || !$('offlineProg')) {
-      this.showModal('🌙 Willkommen zurück!', `<p>${text}</p><div class="progress"><div id="offlineProg"></div></div>`, [], false);
-    }
-    $('offlineProg').style.width = `${Math.round(frac * 100)}%`;
+    this.showModal('🌙 Willkommen zurück!', `
+      <p>Du warst <b>${duration(sum.elapsed)}</b> weg${sum.capped ? ` (angerechnet: ${duration(sum.used)})` : ''}.</p>
+      <p>Deine Hausverwaltung hat in der Zeit <b class="good">${money(sum.amount)}</b> Mieten eingesammelt (${money(sum.perHour)} pro Stunde).</p>
+      ${sum.capped ? '<p class="small muted">Mit dem Vorteil „Hausverwaltung“ wird mehr Offline-Zeit angerechnet.</p>' : ''}`,
+    [{ label: 'Weiterspielen', cls: 'primary' }]);
   }
 
   toast(html, kind = '', ms = 3800) {

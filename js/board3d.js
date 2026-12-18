@@ -1,7 +1,7 @@
-// BusinessCity – 3D-Spielbrett mit Modellen, Würfeln, Karten und Kameraregie
+// BusinessCity – 3D-Spielbrett mit Charakteren, Häusern, Geldfluss, Würfeln, Karten und Kameraregie
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.min.js';
-import { FIELDS, GROUPS, eraName, buildingName } from './config.js';
+import { FIELDS, GROUPS, CHARACTERS, BAL, citySize, buildingName } from './config.js';
 import { short } from './format.js';
 
 const PI = Math.PI;
@@ -40,6 +40,14 @@ function outward(i) {
   if (t.corner) return new THREE.Vector3(Math.sign(t.x), 0, Math.sign(t.z)).normalize();
   return new THREE.Vector3(Math.sin(t.rot), 0, Math.cos(t.rot));
 }
+
+// Sitzplätze der vier Spieler: 0 unten, 1 links, 2 oben, 3 rechts
+const SEAT_R = HALF + 1.45;
+function seatPos(pi) {
+  return [new THREE.Vector3(0, 0, SEAT_R), new THREE.Vector3(-SEAT_R, 0, 0), new THREE.Vector3(0, 0, -SEAT_R), new THREE.Vector3(SEAT_R, 0, 0)][pi % 4];
+}
+const BANK_POS = new THREE.Vector3(2.5, 0.06, 2.3);
+const POT_POS = new THREE.Vector3(-2.5, 0.06, -2.3);
 
 // ---------- Canvas-Hilfen ----------
 function canvas(w, h) {
@@ -85,12 +93,20 @@ function initMaterials() {
   M.dark = new THREE.MeshStandardMaterial({ color: 0x1d2433, roughness: 0.6 });
   M.black = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.45, metalness: 0.2 });
   M.glass = new THREE.MeshStandardMaterial({ color: 0x8fd0ff, roughness: 0.12, metalness: 0.7, emissive: 0x0a2a44, emissiveIntensity: 0.6 });
-  M.gold = new THREE.MeshStandardMaterial({ color: 0xffc23d, roughness: 0.25, metalness: 0.9 });
+  M.gold = new THREE.MeshStandardMaterial({ color: 0xffc23d, roughness: 0.35, metalness: 0.45, emissive: 0x3a2600, emissiveIntensity: 0.4 });
+  M.coin = new THREE.MeshStandardMaterial({ color: 0xffd25a, roughness: 0.35, metalness: 0.35, emissive: 0x4a3200, emissiveIntensity: 0.35 });
   M.brown = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.6 });
   M.white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
   M.tile = new THREE.MeshStandardMaterial({ color: 0xe9dfcb, roughness: 0.9 });
   M.wood = new THREE.MeshStandardMaterial({ color: 0x3a2516, roughness: 0.7 });
-  M.felt = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 1 });
+  M.felt = new THREE.MeshStandardMaterial({ color: 0x1f3a2b, roughness: 1 });
+  M.chair = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.65 });
+  M.grey = new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.8 });
+  M.note = new THREE.MeshStandardMaterial({ color: 0x8cc084, roughness: 0.7 });
+  M.noteBig = new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.6 });
+  M.eye = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3 });
+  M.metal = new THREE.MeshStandardMaterial({ color: 0xb8c4d6, roughness: 0.3, metalness: 0.8 });
+  M.visor = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.35 });
   // Fenster-Textur
   const c = canvas(64, 64);
   const g = c.getContext('2d');
@@ -139,7 +155,7 @@ function mesh(geo, mat, x = 0, y = 0, z = 0) {
   return m;
 }
 
-function buildingModel(level, color) {
+function towerModel(level, color) {
   const g = new THREE.Group();
   const own = ownerMat(color);
   const B = (w, h, d, mat, x = 0, y = 0, z = 0) => { const m = mesh(new THREE.BoxGeometry(w, h, d), mat, x, y + h / 2, z); g.add(m); return m; };
@@ -216,6 +232,40 @@ function buildingModel(level, color) {
   return g;
 }
 
+// klassisches kleines Haus
+function houseModel(color) {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.BoxGeometry(0.15, 0.12, 0.15), M.wall, 0, 0.06, 0));
+  const roof = mesh(new THREE.ConeGeometry(0.135, 0.1, 4), ownerMat(color), 0, 0.17, 0);
+  roof.rotation.y = PI / 4;
+  g.add(roof);
+  g.add(mesh(new THREE.BoxGeometry(0.04, 0.06, 0.005), M.brown, 0, 0.03, 0.077));
+  return g;
+}
+
+// Hotel wird mit der Stadtgröße prächtiger
+const HOTEL_TOWER = [5, 5, 7, 8, 9, 10];
+function hotelModel(cityLevel, color) {
+  const i = cityLevel - 1;
+  if (i >= HOTEL_TOWER.length) return towerModel(10 + (i - HOTEL_TOWER.length + 1), color);
+  const g = towerModel(HOTEL_TOWER[i], color);
+  if (i === 1) { // Grandhotel: goldene Kuppel
+    g.add(mesh(new THREE.SphereGeometry(0.16, 16, 10, 0, PI * 2, 0, PI / 2), M.gold, 0, 1.01, 0));
+  }
+  return g;
+}
+
+function propertyModel(level, color, cityLevel) {
+  if (level >= 5) return hotelModel(cityLevel, color);
+  const g = new THREE.Group();
+  for (let k = 0; k < level; k++) {
+    const h = houseModel(color);
+    h.position.x = (k - (level - 1) / 2) * 0.21;
+    g.add(h);
+  }
+  return g;
+}
+
 function flagModel(color) {
   const g = new THREE.Group();
   g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.42, 6), M.white, 0, 0.21, 0));
@@ -225,35 +275,135 @@ function flagModel(color) {
   return g;
 }
 
-function tokenModel(pi, color) {
+// Charakter (sitzend, schaut nach +z). Teile für Animationen werden in userData abgelegt
+function characterModel(c, seated = true) {
   const g = new THREE.Group();
-  const col = ownerMat(color);
-  const base = mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.05, 24), col, 0, 0.025, 0);
-  g.add(base);
-  if (pi === 0) { // Unternehmer-Figur (gold)
-    const pts = [[0, 0], [0.15, 0], [0.15, 0.03], [0.11, 0.06], [0.07, 0.12], [0.05, 0.3], [0.1, 0.33], [0.05, 0.36], [0, 0.36]]
-      .map(([x, y]) => new THREE.Vector2(x, y));
-    g.add(mesh(new THREE.LatheGeometry(pts, 24), M.gold, 0, 0.05, 0));
-    g.add(mesh(new THREE.SphereGeometry(0.085, 20, 14), M.gold, 0, 0.49, 0));
-    g.add(mesh(new THREE.BoxGeometry(0.1, 0.07, 0.03), col, 0.1, 0.2, 0.05));
-  } else if (pi === 1) { // Zylinder
-    g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 28), M.black, 0, 0.07, 0));
-    g.add(mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.32, 24), M.black, 0, 0.24, 0));
-    g.add(mesh(new THREE.CylinderGeometry(0.132, 0.135, 0.05, 24), col, 0, 0.11, 0));
-  } else if (pi === 2) { // Aktenkoffer
-    g.add(mesh(new THREE.BoxGeometry(0.32, 0.24, 0.1), M.brown, 0, 0.17, 0));
-    g.add(mesh(new THREE.BoxGeometry(0.33, 0.03, 0.105), col, 0, 0.2, 0));
-    const handle = mesh(new THREE.TorusGeometry(0.06, 0.014, 8, 16, PI), M.gold, 0, 0.29, 0);
-    g.add(handle);
-    g.add(mesh(new THREE.BoxGeometry(0.04, 0.03, 0.11), M.gold, 0, 0.25, 0));
-  } else { // Sonnenhut
-    g.add(mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 28), M.white, 0, 0.08, 0));
-    g.add(mesh(new THREE.SphereGeometry(0.12, 24, 12, 0, PI * 2, 0, PI / 2), M.white, 0, 0.08, 0));
-    g.add(mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.035, 24), col, 0, 0.1, 0));
-    g.add(mesh(new THREE.SphereGeometry(0.04, 12, 8), ownerMat('#ff7eb6'), 0.1, 0.13, 0.05));
+  const skin = new THREE.MeshStandardMaterial({ color: c.skin, roughness: 0.6 });
+  const outfit = new THREE.MeshStandardMaterial({ color: c.outfit, roughness: 0.6 });
+  const accent = ownerMat(c.color);
+  const body = new THREE.Group();
+  g.add(body);
+  // Rumpf
+  const torso = mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.85, 16), outfit, 0, 0.42, 0);
+  body.add(torso);
+  if (seated) {
+    body.add(mesh(new THREE.BoxGeometry(0.2, 0.2, 0.55), outfit, -0.16, 0.05, 0.25));
+    body.add(mesh(new THREE.BoxGeometry(0.2, 0.2, 0.55), outfit, 0.16, 0.05, 0.25));
+  } else {
+    body.add(mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.4, 8), outfit, -0.14, -0.15, 0));
+    body.add(mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.4, 8), outfit, 0.14, -0.15, 0));
   }
-  g.scale.setScalar(1.45);
+  // Kopf
+  const head = new THREE.Group();
+  head.position.y = 1.15;
+  body.add(head);
+  const robot = c.hat === 'antenna';
+  head.add(robot ? mesh(new THREE.BoxGeometry(0.58, 0.5, 0.52), M.metal) : mesh(new THREE.SphereGeometry(0.32, 20, 16), skin));
+  const eyeZ = robot ? 0.265 : 0.28;
+  const eyeMat = robot ? ownerMat('#7cf3ff', true) : M.eye;
+  head.add(mesh(new THREE.SphereGeometry(0.045, 10, 8), eyeMat, -0.11, 0.05, eyeZ));
+  head.add(mesh(new THREE.SphereGeometry(0.045, 10, 8), eyeMat, 0.11, 0.05, eyeZ));
+  const mouth = mesh(new THREE.TorusGeometry(0.08, 0.016, 6, 12, PI), M.eye, 0, -0.08, eyeZ - 0.01);
+  mouth.rotation.z = PI;
+  head.add(mouth);
+  // Kopfbedeckung
+  const hatMat = (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 });
+  switch (c.hat) {
+    case 'hair': {
+      head.add(mesh(new THREE.SphereGeometry(0.335, 20, 12, 0, PI * 2, 0, PI / 2.2), hatMat('#3b2a1e'), 0, 0.03, -0.02));
+      torso.add(mesh(new THREE.BoxGeometry(0.09, 0.45, 0.02), accent, 0, 0.12, 0.36));
+      break;
+    }
+    case 'hardhat':
+      head.add(mesh(new THREE.SphereGeometry(0.35, 20, 12, 0, PI * 2, 0, PI / 2), hatMat('#ffd60a'), 0, 0.08, 0));
+      head.add(mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 20), hatMat('#ffd60a'), 0, 0.09, 0.04));
+      break;
+    case 'bun':
+      head.add(mesh(new THREE.SphereGeometry(0.335, 20, 12, 0, PI * 2, 0, PI / 2.3), hatMat('#d9d9d9'), 0, 0.03, -0.02));
+      head.add(mesh(new THREE.SphereGeometry(0.14, 12, 10), hatMat('#d9d9d9'), 0, 0.36, -0.1));
+      head.add(mesh(new THREE.TorusGeometry(0.07, 0.012, 6, 14), M.black, -0.11, 0.05, 0.3));
+      head.add(mesh(new THREE.TorusGeometry(0.07, 0.012, 6, 14), M.black, 0.11, 0.05, 0.3));
+      break;
+    case 'antenna':
+      head.add(mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.3, 6), M.metal, 0, 0.4, 0));
+      head.add(mesh(new THREE.SphereGeometry(0.06, 10, 8), ownerMat('#ff006e', true), 0, 0.56, 0));
+      break;
+    case 'helmet':
+      head.add(mesh(new THREE.SphereGeometry(0.43, 20, 16), M.visor));
+      torso.add(mesh(new THREE.BoxGeometry(0.3, 0.2, 0.05), accent, 0, 0.15, 0.36));
+      break;
+    case 'chef':
+      head.add(mesh(new THREE.CylinderGeometry(0.26, 0.24, 0.32, 16), M.white, 0, 0.38, 0));
+      head.add(mesh(new THREE.SphereGeometry(0.3, 16, 10), M.white, 0, 0.58, 0));
+      break;
+    case 'pirate': {
+      const hat = mesh(new THREE.ConeGeometry(0.46, 0.32, 3), M.black, 0, 0.36, 0);
+      hat.rotation.y = PI;
+      hat.scale.set(1, 1, 0.75);
+      head.add(hat);
+      head.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.02, 10), M.black, 0.11, 0.05, 0.3));
+      break;
+    }
+    case 'ears':
+      head.add(mesh(new THREE.ConeGeometry(0.11, 0.22, 4), skin, -0.2, 0.3, 0));
+      head.add(mesh(new THREE.ConeGeometry(0.11, 0.22, 4), skin, 0.2, 0.3, 0));
+      head.add(mesh(new THREE.SphereGeometry(0.05, 8, 6), ownerMat('#ff8fab'), 0, -0.02, 0.31));
+      break;
+    default:
+      break;
+  }
+  // Arme (Drehpunkt an der Schulter)
+  const arm = (side) => {
+    const a = new THREE.Group();
+    a.position.set(side * 0.38, 0.78, 0);
+    a.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.55, 8), outfit, 0, -0.26, 0));
+    a.add(mesh(new THREE.SphereGeometry(0.09, 10, 8), robot ? M.metal : skin, 0, -0.55, 0));
+    body.add(a);
+    return a;
+  };
+  const armL = arm(-1);
+  const armR = arm(1);
+  g.userData = { body, head, armL, armR };
   return g;
+}
+
+function chairModel() {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.BoxGeometry(0.9, 0.1, 0.8), M.chair, 0, -0.05, 0.05));
+  g.add(mesh(new THREE.BoxGeometry(0.9, 1.0, 0.1), M.chair, 0, 0.45, -0.38));
+  for (const [x, z] of [[-0.38, -0.3], [0.38, -0.3], [-0.38, 0.38], [0.38, 0.38]]) {
+    g.add(mesh(new THREE.BoxGeometry(0.08, 0.55, 0.08), M.chair, x, -0.37, z));
+  }
+  return g;
+}
+
+function tokenModel(c, color) {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.05, 24), ownerMat(color), 0, 0.025, 0));
+  const fig = characterModel(c, false);
+  fig.scale.setScalar(0.3);
+  fig.position.y = 0.17;
+  g.add(fig);
+  g.userData = fig.userData;
+  g.scale.setScalar(1.2);
+  return g;
+}
+
+function textSprite(text, color = '#ffffff', size = 64) {
+  const c = canvas(512, 128);
+  const g = c.getContext('2d');
+  g.font = `900 ${size}px system-ui`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = 10;
+  g.strokeStyle = 'rgba(0,0,0,.75)';
+  g.strokeText(text, 256, 64);
+  g.fillStyle = color;
+  g.fillText(text, 256, 64);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex(c), depthTest: false, transparent: true }));
+  sp.scale.set(2, 0.5, 1);
+  sp.renderOrder = 12;
+  return sp;
 }
 
 function plateSprite(emoji, color) {
@@ -307,6 +457,9 @@ export class Board3D {
     this.shotUntil = 0;
     this.userUntil = 0;
     this.overviewAngle = 0.35;
+    this.flying = [];
+    this.floats = [];
+    this.seats = [];
     initMaterials();
     this.initScene();
     this.buildBoard();
@@ -335,7 +488,7 @@ export class Board3D {
 
     const s = new THREE.Scene();
     s.background = new THREE.Color(0x0d1522);
-    s.fog = new THREE.Fog(0x0d1522, 30, 60);
+    s.fog = new THREE.Fog(0x0d1522, 34, 70);
     this.scene = s;
 
     const cam = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
@@ -346,7 +499,7 @@ export class Board3D {
     ctl.target.set(0, 0, 0);
     ctl.maxPolarAngle = PI * 0.47;
     ctl.minDistance = 3;
-    ctl.maxDistance = 34;
+    ctl.maxDistance = 38;
     ctl.enablePan = true;
     ctl.update();
     this.controls = ctl;
@@ -357,7 +510,7 @@ export class Board3D {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
-    sc.left = -9; sc.right = 9; sc.top = 9; sc.bottom = -9; sc.near = 1; sc.far = 40;
+    sc.left = -10; sc.right = 10; sc.top = 10; sc.bottom = -10; sc.near = 1; sc.far = 45;
     sun.shadow.bias = -0.0005;
     s.add(sun);
     const fill = new THREE.DirectionalLight(0x9db7ff, 0.5);
@@ -440,41 +593,82 @@ export class Board3D {
       chance: deck(-2.4, 2.2, PI / 4, '#e76f51', '❓', 'CHANCE'),
       event: deck(2.4, -2.2, PI / 4 + PI, '#3a86ff', '📰', 'STADTEREIGNIS'),
     };
+    // Bank: kleines Säulengebäude
+    const bank = new THREE.Group();
+    bank.position.copy(BANK_POS);
+    bank.rotation.y = -PI / 4;
+    bank.add(mesh(new THREE.BoxGeometry(1.1, 0.1, 0.8), M.wall, 0, 0.05, 0));
+    for (let k = 0; k < 4; k++) bank.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.45, 8), M.wall, -0.39 + k * 0.26, 0.32, 0.28));
+    bank.add(mesh(new THREE.BoxGeometry(0.9, 0.45, 0.4), M.wall, 0, 0.32, -0.12));
+    bank.add(mesh(new THREE.BoxGeometry(1.1, 0.08, 0.8), M.wall, 0, 0.59, 0));
+    const tri = new THREE.Shape();
+    tri.moveTo(-0.58, 0);
+    tri.lineTo(0.58, 0);
+    tri.lineTo(0, 0.26);
+    tri.closePath();
+    const pedGeo = new THREE.ExtrudeGeometry(tri, { depth: 0.76, bevelEnabled: false });
+    pedGeo.translate(0, 0, -0.38);
+    bank.add(mesh(pedGeo, M.wall, 0, 0.63, 0));
+    bank.add(mesh(new THREE.BoxGeometry(0.5, 0.06, 0.02), M.gold, 0, 0.5, 0.29));
+    this.scene.add(bank);
+    const bankLabel = textSprite('BANK', '#ffd166', 52);
+    bankLabel.position.copy(BANK_POS).add(new THREE.Vector3(0, 1.25, 0));
+    bankLabel.scale.set(1.4, 0.35, 1);
+    this.scene.add(bankLabel);
+    // Stadtfest-Topf: Münzstapel, wächst mit dem Inhalt
+    this.pot = new THREE.Group();
+    this.pot.position.copy(POT_POS);
+    this.potBowl = mesh(new THREE.CylinderGeometry(0.62, 0.5, 0.06, 28), M.wall, 0, 0.03, 0);
+    this.pot.add(this.potBowl);
+    this.potCoins = new THREE.Group();
+    this.potCoins.position.y = 0.06;
+    this.pot.add(this.potCoins);
+    this.coinGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.035, 16);
+    this.scene.add(this.pot);
+    this.potLabel = textSprite('Topf', '#ffd166', 48);
+    this.potLabel.position.copy(POT_POS).add(new THREE.Vector3(0, 1.05, 0));
+    this.potLabel.scale.set(1.6, 0.4, 1);
+    this.scene.add(this.potLabel);
+    this.potKey = '';
   }
 
   drawCenter() {
     const s = this.g.s;
-    const key = `${s.cityNo}|${s.era}`;
+    const key = `${s.level}|${s.cityName}`;
     if (key === this.centerKey) return;
     this.centerKey = key;
     const c = this.centerCv;
     const g = c.getContext('2d');
-    const grd = g.createRadialGradient(512, 420, 50, 512, 512, 720);
-    grd.addColorStop(0, '#24406b');
-    grd.addColorStop(1, '#0f1a2c');
-    g.fillStyle = grd;
+    g.fillStyle = '#efe7d2';
     g.fillRect(0, 0, 1024, 1024);
+    g.strokeStyle = '#1d2433';
+    g.lineWidth = 6;
+    g.strokeRect(20, 20, 984, 984);
     g.save();
     g.translate(512, 512);
     g.rotate(-PI / 4);
-    g.textAlign = 'center';
+    // Schriftband
+    g.fillStyle = '#1b3a6b';
+    g.fillRect(-470, -95, 940, 150);
+    g.strokeStyle = '#ffb703';
+    g.lineWidth = 8;
+    g.strokeRect(-460, -85, 920, 130);
     g.textBaseline = 'middle';
-    g.globalAlpha = 0.55;
-    g.font = '900 96px system-ui';
-    g.fillStyle = '#ffffff';
-    const w1 = g.measureText('Business').width;
-    const w2 = g.measureText('City').width;
+    g.font = '900 104px Georgia, serif';
+    const w1 = g.measureText('BUSINESS').width;
+    const w2 = g.measureText('CITY').width;
     g.textAlign = 'left';
-    g.fillText('Business', -(w1 + w2) / 2, -30);
+    g.fillStyle = '#ffffff';
+    g.fillText('BUSINESS', -(w1 + w2 + 20) / 2, -18);
     g.fillStyle = '#ffb703';
-    g.fillText('City', -(w1 + w2) / 2 + w1, -30);
+    g.fillText('CITY', -(w1 + w2 + 20) / 2 + w1 + 20, -18);
     g.textAlign = 'center';
-    g.font = '600 38px system-ui';
-    g.fillStyle = '#a9b8d4';
-    g.fillText(`Stadt ${s.cityNo}: ${s.cityName}`, 0, 50);
-    g.font = '800 46px system-ui';
-    g.fillStyle = '#ffb703';
-    g.fillText(eraName(s.era), 0, 108);
+    g.font = 'italic 600 42px Georgia, serif';
+    g.fillStyle = '#1d2433';
+    g.fillText(`Stadt ${s.level}: ${s.cityName}`, 0, 110);
+    g.font = '800 40px system-ui';
+    g.fillStyle = '#9c6644';
+    g.fillText(`${citySize(s.level)} · Preise ×${short(s.mult)}`, 0, 165);
     g.restore();
     this.centerTex.needsUpdate = true;
   }
@@ -507,7 +701,7 @@ export class Board3D {
 
   drawCardFace(c) {
     const g = this.cardCv.getContext('2d');
-    const kindCol = { good: '#2fbf7f', bad: '#e5485f', neutral: '#5b8cff' }[c.kind];
+    const kindCol = { good: '#2fbf7f', bad: '#e5485f', neutral: '#5b8cff', choice: '#f4a261' }[c.kind] || '#5b8cff';
     const deckCol = c.deck === 'chance' ? '#e76f51' : '#3a86ff';
     g.fillStyle = '#fffaf0';
     g.fillRect(0, 0, 512, 768);
@@ -524,7 +718,7 @@ export class Board3D {
     const p = this.g.P[c.pi];
     g.fillStyle = '#5b6578';
     g.font = '32px system-ui';
-    g.fillText(`${p.emoji} ${p.name}`, 256, 205);
+    g.fillText(`${p.emoji} ${p.short}`, 256, 205);
     g.fillStyle = '#1d2433';
     g.font = 'bold 54px system-ui';
     const tl = wrapText(g, c.title, 440);
@@ -536,7 +730,7 @@ export class Board3D {
     lines.forEach((l, k) => g.fillText(l, 256, y0 + k * 44));
     g.fillStyle = kindCol;
     g.font = 'bold 30px system-ui';
-    g.fillText({ good: 'GLÜCK GEHABT', bad: 'PECH GEHABT', neutral: 'FÜR ALLE' }[c.kind], 256, 712);
+    g.fillText({ good: 'GLÜCK GEHABT', bad: 'PECH GEHABT', neutral: 'FÜR ALLE', choice: 'ENTSCHEIDE!' }[c.kind] || '', 256, 712);
     this.cardTex.needsUpdate = true;
     this.cardBack.material.color.set(deckCol);
   }
@@ -544,24 +738,102 @@ export class Board3D {
   // ---------- Tokens ----------
   attach(game) {
     if (this.tokens) this.tokens.forEach((t) => { this.scene.remove(t.grp); this.scene.remove(t.ring); this.scene.remove(t.plate); });
+    this.seats.forEach((st) => this.scene.remove(st.grp));
+    this.flying.forEach((f) => this.scene.remove(f.m));
+    this.floats.forEach((f) => this.scene.remove(f.sp));
+    this.flying = [];
+    this.floats = [];
+    const charOf = (p) => CHARACTERS.find((c) => c.id === p.char) || CHARACTERS[0];
     this.tokens = game.P.map((p, i) => {
-      const grp = tokenModel(i, p.color);
+      const grp = tokenModel(charOf(p), p.color);
       this.scene.add(grp);
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: p.color, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
       ring.rotation.x = -PI / 2;
       this.scene.add(ring);
       const plate = plateSprite(p.emoji, p.color);
       this.scene.add(plate);
-      const pos = this.restPos(i, p.pos);
-      grp.position.copy(pos);
+      grp.position.copy(this.restPos(i, p.pos));
       return { grp, ring, plate, anim: null, fi: p.pos };
+    });
+    // Charaktere sitzen an ihrer Brettseite
+    this.seats = game.P.map((p, i) => {
+      const grp = new THREE.Group();
+      const pos = seatPos(i);
+      grp.position.set(pos.x, -0.1, pos.z);
+      grp.rotation.y = Math.atan2(-pos.x, -pos.z);
+      const chair = chairModel();
+      grp.add(chair);
+      const fig = characterModel(charOf(p), true);
+      fig.position.set(0, 0.05, 0);
+      fig.scale.setScalar(1.25);
+      grp.add(fig);
+      // Geldstapel neben dem Stuhl
+      const stack = new THREE.Group();
+      stack.position.set(0.95, -0.45, 0.35);
+      grp.add(stack);
+      const nameTag = textSprite(p.short, p.color, 54);
+      nameTag.position.set(0, 2.55, 0);
+      nameTag.scale.set(1.7, 0.42, 1);
+      grp.add(nameTag);
+      const broke = textSprite('PLEITE', '#ff4d6d', 70);
+      broke.position.set(0, 2.2, 0);
+      broke.scale.set(2.2, 0.55, 1);
+      broke.visible = p.bankrupt;
+      grp.add(broke);
+      this.scene.add(grp);
+      return { grp, fig, stack, stackKey: '', mood: 'idle', moodUntil: 0, fall: p.bankrupt ? 1 : 0, falling: p.bankrupt, nameTag, broke };
     });
     this.tiles.forEach((t) => { t.key = ''; t.bkey = ''; });
     this.centerKey = '';
+    this.potKey = '';
     this.card.g.visible = false;
     game.on((type, d) => this.onEvent(type, d));
     this.shot = { type: 'overview' };
     this.sync(true);
+  }
+
+  // Ankerpunkt für Geldflüsse: Spieler-Sitz, Bank oder Topf
+  anchor(who) {
+    if (typeof who === 'number') {
+      const st = this.seats[who];
+      if (st) return st.grp.localToWorld(new THREE.Vector3(0.95, 0.0, 0.35));
+    }
+    if (who === 'pot') return POT_POS.clone().setY(0.4);
+    return BANK_POS.clone().setY(0.5);
+  }
+
+  moneyFlow(d) {
+    if (!this.visible || document.hidden) return;
+    const from = this.anchor(d.from);
+    const to = this.anchor(d.to);
+    const rel = d.amount / this.g.mult;
+    const n = Math.max(1, Math.min(7, Math.round(Math.log10(Math.max(10, rel)) * 2 - 1)));
+    const big = rel >= 1000;
+    for (let k = 0; k < n; k++) {
+      const m = mesh(this.noteGeo || (this.noteGeo = new THREE.BoxGeometry(0.52, 0.02, 0.26)), big ? M.noteBig : M.note);
+      m.castShadow = false;
+      m.position.copy(from);
+      this.scene.add(m);
+      this.flying.push({ m, from: from.clone(), to: to.clone(), t: -k * 0.09, dur: 0.9 + Math.random() * 0.2, h: 1.6 + Math.random() * 0.8, spin: (Math.random() - 0.5) * 8 });
+    }
+    const label = (who, text, col) => {
+      const sp = textSprite(text, col, 60);
+      sp.position.copy(this.anchor(who)).add(new THREE.Vector3(0, 1.2, 0));
+      sp.scale.set(2.2, 0.55, 1);
+      this.scene.add(sp);
+      this.floats.push({ sp, t: 0, y0: sp.position.y });
+    };
+    if (typeof d.from === 'number') label(d.from, `−${short(d.amount)} €`, '#ff6b81');
+    if (typeof d.to === 'number') setTimeout(() => label(d.to, `+${short(d.amount)} €`, '#4ade80'), 650);
+    if (typeof d.to === 'number' && d.amount > this.g.mult * 40) this.mood(d.to, 'happy', 1600);
+    if (typeof d.from === 'number' && typeof d.to === 'number' && d.amount > this.g.mult * 40) this.mood(d.from, 'sad', 1600);
+  }
+
+  mood(pi, m, ms) {
+    const st = this.seats[pi];
+    if (!st || this.g.P[pi].bankrupt) return;
+    st.mood = m;
+    st.moodUntil = performance.now() + ms;
   }
 
   restPos(pi, fi) {
@@ -573,6 +845,7 @@ export class Board3D {
 
   // ---------- Events ----------
   onEvent(type, d) {
+    if (type === 'money') { this.moneyFlow(d); return; }
     if (!this.visible) return;
     const tm = this.app.turnMs();
     const cine = this.g.s.settings.cinematic;
@@ -609,8 +882,28 @@ export class Board3D {
           if (this.schedule({ type: 'field', fi: 20 }, 1500, delay)) this.app.hold(delay + 1200);
         }
         break;
-      case 'era':
-        if (cine) { this.setShot({ type: 'overview', sweep: true }, 3500); this.app.hold(slow ? 1800 : 0); }
+      case 'bankrupt': {
+        const delay = this.travelLeft() + 300;
+        this.mood(d.pi, 'sad', 1);
+        setTimeout(() => { if (this.seats[d.pi]) this.seats[d.pi].falling = true; }, delay);
+        if (cine) {
+          this.nextShot = null;
+          this.schedule({ type: 'seat', pi: d.pi }, 2600, delay);
+          this.app.hold(delay + 2400);
+        }
+        break;
+      }
+      case 'over': {
+        const win = this.g.s.result === 'win';
+        if (win) this.mood(0, 'win', 999999);
+        if (cine) {
+          this.nextShot = null;
+          this.schedule(win ? { type: 'seat', pi: 0 } : { type: 'overview', sweep: true }, 6000, this.travelLeft() + 2700);
+        }
+        break;
+      }
+      case 'turn':
+        if (cine && this.g.P[d.pi].human) this.setShot({ type: 'follow', pi: d.pi });
         break;
       default:
         break;
@@ -639,6 +932,7 @@ export class Board3D {
     const per = Math.max(45, Math.min(180, (tm * 0.65) / steps));
     tk.anim = { path, k: 0, t: 0, per, from: tk.grp.position.clone() };
     this.arrival = performance.now() + per * steps;
+    this.app.hold(per * steps + 150);
   }
 
   // Verzögerung bis die ziehende Figur angekommen ist
@@ -649,7 +943,7 @@ export class Board3D {
   schedule(shot, ms, delay) {
     const at = performance.now() + delay;
     const cur = this.nextShot;
-    const prio = { card: 3, field: 2 };
+    const prio = { seat: 4, card: 3, field: 2 };
     if (cur && (prio[cur.shot.type] || 0) > (prio[shot.type] || 0)) return false;
     if (this.shot.type === 'card' && this.shotUntil > performance.now()) return false;
     this.nextShot = { shot, ms, at };
@@ -746,6 +1040,7 @@ export class Board3D {
     if (v) {
       this.resize();
       this.sync(true);
+      this.seats.forEach((st, i) => { if (this.g.P[i].bankrupt) st.falling = true; });
       const hint = document.getElementById('hint3d');
       if (hint) { hint.classList.remove('fade'); clearTimeout(this.hintT); this.hintT = setTimeout(() => hint.classList.add('fade'), 9000); }
     }
@@ -759,37 +1054,70 @@ export class Board3D {
     FIELDS.forEach((f, i) => {
       const t = this.tiles[i];
       const pr = s.props[i];
-      // Beschriftung
       let sub = '';
       let owner = -1;
       if (pr) {
         owner = pr.owner;
-        sub = owner >= 0 ? `Miete ${short(g.rentOf(i))} €` : `${short(g.buyPrice(i, 0))} €`;
+        sub = owner >= 0 ? (pr.mortgaged ? 'BELIEHEN' : `Miete ${short(g.rentOf(i))} €`) : `${short(g.buyPrice(i, 0))} €`;
       } else if (f.type === 'festival') sub = `Topf ${short(s.pot)} €`;
       else if (f.type === 'start') sub = `+${short(g.salary(0))} €`;
-      else if (f.type === 'tax') sub = f.taxKind === 'income' ? '10 % Bargeld' : '3 % Vermögen';
+      else if (f.type === 'tax') sub = f.taxKind === 'income' ? `${short(BAL.incomeTaxFixed * g.mult)} € / 10 %` : `${short(BAL.wealthTax * g.mult)} €`;
       else if (f.type === 'jail') sub = 'nur zu Besuch';
       const key = `${sub}|${owner}|${pr ? pr.level : ''}`;
       if (force || key !== t.key) {
         t.key = key;
         this.drawLabel(i, sub, owner, pr ? pr.level : 0);
       }
-      // Gebäude
       if (pr) {
-        const bkey = `${owner}:${pr.level}`;
+        const bkey = `${owner}:${pr.level}:${pr.mortgaged}:${s.level}`;
         if (bkey !== t.bkey) {
           t.bkey = bkey;
           t.holder.clear();
           if (owner >= 0) {
-            const color = g.P[owner].color;
-            t.holder.add(pr.level > 0 ? buildingModel(pr.level, color) : flagModel(color));
+            const color = pr.mortgaged ? '#8a8f99' : g.P[owner].color;
+            const m = pr.level > 0 ? propertyModel(pr.level, color, s.level) : flagModel(color);
+            if (pr.mortgaged) m.rotation.z = 0.5;
+            t.holder.add(m);
             t.grow = force ? 1 : 0;
           }
         }
-        if (t.band) {
-          const m = g.boomMult(f.group);
-          t.boom = m;
-        }
+      }
+    });
+    // Topf
+    const potKey = short(s.pot);
+    if (potKey !== this.potKey) {
+      this.potKey = potKey;
+      const rel = s.pot / g.mult;
+      const n = s.pot > 0 ? Math.min(60, Math.round(Math.log10(1 + rel / 10) * 18)) : 0;
+      this.potCoins.clear();
+      // Münzstapel spiralförmig verteilen
+      for (let k = 0; k < n; k++) {
+        const stack = k % 7;
+        const layer = Math.floor(k / 7);
+        const a = stack * 0.9;
+        const r = stack === 0 ? 0 : 0.27;
+        const c = mesh(this.coinGeo, M.coin, Math.cos(a) * r, 0.018 + layer * 0.037, Math.sin(a) * r);
+        c.rotation.y = k;
+        this.potCoins.add(c);
+      }
+      const sp = textSprite(`Topf ${short(s.pot)} €`, '#ffd166', 48);
+      this.potLabel.material.map.dispose();
+      this.potLabel.material.map = sp.material.map;
+      this.potLabel.material.needsUpdate = true;
+    }
+    // Geldstapel der Spieler
+    this.seats.forEach((st, i) => {
+      const p = g.P[i];
+      const n = p.bankrupt || p.cash <= 0 ? 0 : Math.max(1, Math.min(14, Math.round(Math.log10(1 + p.cash / g.mult) * 4 - 6)));
+      const key = String(n);
+      if (key === st.stackKey) return;
+      st.stackKey = key;
+      st.stack.clear();
+      for (let k = 0; k < n; k++) {
+        const col = k % 2 ? 0 : 1;
+        const b = mesh(new THREE.BoxGeometry(0.42, 0.06, 0.22), k > 9 ? M.noteBig : M.note, col * 0.03, 0.03 + Math.floor(k / 2) * 0.065, col * 0.24 - 0.12);
+        b.rotation.y = (k * 0.37) % 0.3 - 0.15;
+        st.stack.add(b);
       }
     });
   }
@@ -822,7 +1150,7 @@ export class Board3D {
     lines.forEach((l, k) => g.fillText(l, W / 2, y + k * 42 - (lines.length - 1) * 21));
     if (sub) {
       g.font = `${owner >= 0 ? 'bold ' : ''}${corner ? 34 : 30}px system-ui`;
-      g.fillStyle = owner >= 0 ? '#0a6b45' : '#4b5568';
+      g.fillStyle = sub === 'BELIEHEN' ? '#b42318' : owner >= 0 ? '#0a6b45' : '#4b5568';
       g.fillText(sub, W / 2, H * (corner ? 0.84 : 0.8));
     }
     if (owner >= 0) {
@@ -832,7 +1160,7 @@ export class Board3D {
       if (level > 0) {
         g.font = 'bold 26px system-ui';
         g.fillStyle = '#1d2433';
-        g.fillText(`Stufe ${level} · ${buildingName(level)}`, W / 2, H * 0.9);
+        g.fillText(level >= 5 ? buildingName(5, this.g.s.level) : `${level} ${level === 1 ? 'Haus' : 'Häuser'}`, W / 2, H * 0.9);
       }
     }
     t.tx.needsUpdate = true;
@@ -923,15 +1251,83 @@ export class Board3D {
         const s = k < 0.7 ? ease(k / 0.7) * 1.12 : 1.12 - 0.12 * ease((k - 0.7) / 0.3);
         t.holder.scale.set(1, Math.max(0.01, s), 1);
       } else if (t.holder.scale.y !== 1) t.holder.scale.set(1, 1, 1);
-      if (t.band) {
-        const m = t.boom || 1;
-        t.band.material.emissiveIntensity = m > 1 ? 0.35 + 0.35 * Math.sin(this.time * 4) : 0;
-        if (t.bandBoom !== m) {
-          t.bandBoom = m;
-          t.band.material.color.set(m < 1 ? '#555b66' : GROUPS[FIELDS[t.fi].group].color);
+    }
+  }
+
+  // Sitzende Charaktere animieren
+  updateSeats(dt) {
+    const g = this.g;
+    const now = performance.now();
+    this.seats.forEach((st, i) => {
+      const p = g.P[i];
+      const ud = st.fig.userData;
+      const tt = this.time + i * 1.3;
+      if (st.moodUntil && now > st.moodUntil) { st.mood = 'idle'; st.moodUntil = 0; }
+      const active = g.s.turn === i && g.s.phase !== 'over';
+      let armL = 0.15;
+      let armR = -0.15;
+      let lean = Math.sin(tt * 1.6) * 0.02;
+      let jump = 0;
+      let headTilt = 0;
+      if (p.bankrupt) {
+        if (st.falling) st.fall = Math.min(1, st.fall + dt * 1.6);
+        headTilt = 0.5;
+        armL = 0.1; armR = -0.1;
+      } else {
+        st.fall = 0;
+        st.falling = false;
+        if (st.mood === 'happy' || st.mood === 'win') {
+          jump = Math.abs(Math.sin(tt * (st.mood === 'win' ? 7 : 9))) * 0.35;
+          armL = 2.6 + Math.sin(tt * 12) * 0.3;
+          armR = -2.6 - Math.sin(tt * 12) * 0.3;
+        } else if (st.mood === 'sad') {
+          headTilt = 0.45;
+          lean = 0.18;
+          armL = 0.05; armR = -0.05;
+        } else if (active) {
+          lean = 0.12 + Math.sin(tt * 3) * 0.03;
+          armR = -1.8 - Math.sin(tt * 6) * 0.5; // winken
         }
       }
-    }
+      ud.body.position.y = jump;
+      ud.body.rotation.x = lean;
+      ud.head.rotation.x = headTilt;
+      ud.armL.rotation.z = THREE.MathUtils.lerp(ud.armL.rotation.z, -armL, 1 - Math.exp(-dt * 10));
+      ud.armR.rotation.z = THREE.MathUtils.lerp(ud.armR.rotation.z, -armR, 1 - Math.exp(-dt * 10));
+      // umkippen bei Bankrott
+      st.fig.rotation.x = ease(st.fall) * 0.75;
+      st.fig.rotation.z = ease(st.fall) * 0.35;
+      st.fig.position.y = 0.05 - ease(st.fall) * 0.15;
+      if (st.broke) st.broke.visible = p.bankrupt;
+      st.nameTag.visible = !p.bankrupt;
+      if (this.tokens[i]) {
+        this.tokens[i].grp.visible = !p.bankrupt;
+        this.tokens[i].plate.visible = !p.bankrupt;
+      }
+    });
+  }
+
+  // fliegende Geldscheine und schwebende Beträge
+  updateMoney(dt) {
+    this.flying = this.flying.filter((f) => {
+      f.t += dt;
+      const u = clamp01(f.t / f.dur);
+      if (f.t < 0) { f.m.visible = false; return true; }
+      f.m.visible = true;
+      const e = ease(u);
+      f.m.position.lerpVectors(f.from, f.to, e);
+      f.m.position.y += Math.sin(u * PI) * f.h;
+      f.m.rotation.set(Math.sin(u * PI * 3) * 0.6, f.spin * u, Math.cos(u * PI * 2) * 0.4);
+      if (u >= 1) { this.scene.remove(f.m); return false; }
+      return true;
+    });
+    this.floats = this.floats.filter((f) => {
+      f.t += dt;
+      f.sp.position.y = f.y0 + f.t * 0.8;
+      f.sp.material.opacity = 1 - clamp01((f.t - 0.9) / 0.6);
+      if (f.t > 1.5) { this.scene.remove(f.sp); f.sp.material.map.dispose(); return false; }
+      return true;
+    });
   }
 
   // Kameraregie
@@ -947,7 +1343,7 @@ export class Board3D {
     if (this.userActive || now < this.userUntil) return;
     if (this.shotUntil && now > this.shotUntil) {
       this.shotUntil = 0;
-      this.shot = s.settings.cinematic ? { type: 'follow', pi: s.turn } : { type: 'free' };
+      this.shot = !s.settings.cinematic ? { type: 'free' } : s.phase === 'over' ? { type: 'overview', sweep: false } : { type: 'follow', pi: s.turn };
     }
     if (!s.settings.cinematic && this.shot.type !== 'fixed' && this.shot.type !== 'overview') return;
     let pos;
@@ -988,9 +1384,16 @@ export class Board3D {
       const bp = tileToWorld(sh.fi, 0, -0.2);
       const o = outward(sh.fi);
       const side = new THREE.Vector3(-o.z, 0, o.x).multiplyScalar(1.2);
-      pos = bp.clone().addScaledVector(o, 5.2).add(side).setY(5.2);
-      target = bp.clone().setY(0.9);
+      pos = bp.clone().addScaledVector(o, 3.6).add(side).setY(6.8);
+      target = bp.clone().setY(0.6);
       k = 2.6;
+    } else if (sh.type === 'seat') {
+      const sp = seatPos(sh.pi);
+      const inward = sp.clone().multiplyScalar(-1).normalize();
+      const side = new THREE.Vector3(-inward.z, 0, inward.x).multiplyScalar(1.2);
+      pos = sp.clone().addScaledVector(inward, 4.6).add(side).setY(3.6);
+      target = sp.clone().setY(1.2);
+      k = 2.4;
     } else if (sh.type === 'fixed') {
       pos = sh.pos;
       target = sh.target;
@@ -1016,6 +1419,8 @@ export class Board3D {
     this.updateDice(dt);
     this.updateCard(dt);
     this.updateBuildings(dt);
+    this.updateSeats(dt);
+    this.updateMoney(dt);
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
   }
