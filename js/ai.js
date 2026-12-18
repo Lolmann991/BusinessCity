@@ -60,6 +60,35 @@ function score(g, pi, fi) {
   return v;
 }
 
+// Fehlendes Feld für ein Viertel bei einem Mitspieler anfragen
+export function proposeTrade(g, pi) {
+  if (rnd() > BAL.npcTradeChance) return null;
+  const p = g.P[pi];
+  const reserve = reserveOf(g, pi);
+  let best = null;
+  for (const grp of Object.keys(GROUP_FIELDS)) {
+    if (grp === 'hub' || grp === 'util') continue;
+    const fields = GROUP_FIELDS[grp];
+    if (g.countOwned(pi, grp) !== fields.length - 1) continue;
+    const fi = fields.find((i) => g.s.props[i].owner !== pi);
+    if (!g.canTrade(fi, pi)) continue;
+    const price = g.askPrice(fi, pi);
+    if (p.cash - price < reserve * 0.5) continue;
+    if (!best || FIELDS[fi].price > FIELDS[best.fi].price) best = { fi, price, seller: g.s.props[fi].owner };
+  }
+  return best;
+}
+
+// Verkauft ein NPC (oder in der Simulation der Mensch) ein Feld, das dem Käufer ein Viertel komplettiert?
+export function acceptOffer(g, seller, fi, price, buyer) {
+  const s = g.P[seller];
+  const needCash = s.cash < reserveOf(g, seller);
+  const rich = g.netWorth(buyer) > g.netWorth(seller) * 1.5;
+  let pAccept = 0.45 + (needCash ? 0.35 : 0) - (rich ? 0.25 : 0);
+  if (price >= g.propValue(fi) * 2.5) pAccept += 0.15;
+  return rnd() < pAccept;
+}
+
 export function jailDecision(g, pi) {
   const p = g.P[pi];
   const free = g.freeFields().length;

@@ -223,7 +223,8 @@ export class UI {
         if (g.P[d.pi].human) this.toast(`🎉 Du gewinnst den Stadtfest-Topf: <b>${money(d.amt)}</b>`, 'good');
         break;
       case 'takeover':
-        if (g.P[d.old].human) this.toast(`${esc(g.P[d.pi].name)} hat dir <b>${esc(FIELDS[d.fi].name)}</b> abgekauft.`, 'bad');
+        if (g.P[d.old].human) this.toast(`${esc(g.P[d.pi].name)} hat dir <b>${esc(FIELDS[d.fi].name)}</b> abgekauft.`, d.trade ? '' : 'bad');
+        else if (g.P[d.pi].human) this.toast(`🤝 <b>${esc(FIELDS[d.fi].name)}</b> gehört jetzt dir.`, 'good');
         this.flash(d.fi);
         break;
       case 'bankrupt':
@@ -454,8 +455,8 @@ export class UI {
     const s = g.s;
     const p = g.cur;
     if (s.phase === 'over') return [{ act: 'over', label: s.result === 'win' ? '🏆 Aufstieg' : '🔁 Ergebnis', cls: 'primary' }];
+    if (s.pending && s.pending.pi === 0 && !this.app.offlineRunning) return [{ act: 'pending', label: '❗ Entscheidung', cls: 'primary' }];
     if (!p.human || this.app.offlineRunning) return [];
-    if (s.pending && s.pending.pi === 0) return [{ act: 'pending', label: '❗ Entscheidung', cls: 'primary' }];
     if (s.pending) return [];
     const hold = this.app.isHolding();
     if (s.phase === 'roll') {
@@ -484,7 +485,12 @@ export class UI {
     else if (s.phase === 'over') info = s.result === 'win' ? '🏆 <b>Du hast die Stadt erobert!</b>' : '💥 <b>Du bist bankrott.</b>';
     else if (s.pending && s.pending.pi === 0) info = '<b>Deine Entscheidung ist gefragt.</b>';
     else if (p.human) {
-      if (s.phase === 'end') info = '<b>Du bist dran:</b> kaufen, bauen, beleihen – dann Zug beenden.';
+      if (s.phase === 'end') {
+        const tip = g.freeFields().length < 6 && !Object.keys(GROUP_FIELDS).some((grp) => grp !== 'hub' && grp !== 'util' && g.ownsGroup(0, grp))
+          && Object.keys(GROUP_FIELDS).some((grp) => GROUP_FIELDS[grp].some((fi) => g.completesFor(fi, 0) && g.canTrade(fi, 0)));
+        info = tip ? '<b>Tipp:</b> Dir fehlt nur eine Straße – kauf sie im Tab „Besitz → Handel“ ab!'
+          : '<b>Du bist dran:</b> kaufen, bauen, handeln – dann Zug beenden.';
+      }
       else if (p.jail > 0) info = `<b>Du sitzt im Finanzamt</b> (noch ${p.jail} Versuche).`;
       else info = '<b>Du bist dran!</b> Würfle (Leertaste).';
     } else if (this.app.paused) info = '⏸ Gegner pausiert';
@@ -577,6 +583,32 @@ export class UI {
     }).join('');
   }
 
+  // Fremde Felder aus Vierteln, in denen du schon etwas besitzt
+  tradeHTML() {
+    const g = this.g;
+    const can = g.canHumanTrade();
+    const list = Object.keys(GROUP_FIELDS)
+      .filter((grp) => grp !== 'hub' && grp !== 'util' && g.countOwned(0, grp) > 0 && !g.ownsGroup(0, grp))
+      .flatMap((grp) => GROUP_FIELDS[grp].filter((fi) => g.canTrade(fi, 0)))
+      .sort((a, b) => (g.completesFor(b, 0) - g.completesFor(a, 0)) || a - b);
+    if (!list.length) return '';
+    return `<div class="grp trade"><div class="grph"><b>🤝 Handel</b><span class="muted small">fehlende Straßen abkaufen</span></div>
+      ${list.map((fi) => {
+        const f = FIELDS[fi];
+        const o = g.P[g.s.props[fi].owner];
+        const price = g.askPrice(fi, 0);
+        const done = g.completesFor(fi, 0);
+        return `<div class="proprow" data-fi="${fi}">
+          <div class="pinfo"><div class="pn"><i class="sw" style="background:${GROUPS[f.group].color}"></i> ${esc(f.name)}</div>
+            <div class="pd">${o.emoji} ${esc(o.short)}${done ? ' · <b>komplettiert dein Viertel!</b>' : ''}</div></div>
+          <div class="pbtn"><button class="btn small ${done ? 'primary' : ''}" data-act="trade" data-fi="${fi}" ${can && g.P[0].cash >= price ? '' : 'disabled'}
+            title="${can ? 'Zum Verkaufspreis abkaufen' : 'Nur in deinem Zug möglich'}">Kaufen ${short(price)} €</button></div>
+        </div>`;
+      }).join('')}
+      ${can ? '' : '<p class="small muted">Handeln geht nur in deinem eigenen Zug.</p>'}
+    </div>`;
+  }
+
   propRowHTML(fi) {
     const g = this.g;
     const f = FIELDS[fi];
@@ -611,7 +643,10 @@ export class UI {
     else if (act === 'sell') ok = g.sellBuilding(fi, 0);
     else if (act === 'mort') ok = g.mortgage(fi, 0);
     else if (act === 'unmort') ok = g.unmortgage(fi, 0);
-    else return;
+    else if (act === 'trade') {
+      ok = g.canHumanTrade() && g.buyFrom(fi, 0);
+      if (ok && inModal) { this.closeModal(); inModal = false; }
+    } else return;
     if (!ok) this.toast('Das geht gerade nicht.', 'bad');
     this.sig.props = null;
     if (inModal && this.debtOpen) this.renderDebt();
@@ -623,7 +658,7 @@ export class UI {
   renderProps() {
     const g = this.g;
     const box = $('tab-props');
-    const sig = JSON.stringify([g.s.props, g.P[0].cash, g.s.rentIndex, g.s.phase]);
+    const sig = JSON.stringify([g.s.props, g.P[0].cash, g.s.rentIndex, g.s.phase, g.s.turn, !!g.s.pending]);
     if (this.sig.props === sig) return;
     this.sig.props = sig;
     box.innerHTML = `
@@ -633,7 +668,9 @@ export class UI {
         <span>Offline-Mieten je Stunde</span><span>${money(g.offlinePerHour(0))}</span>
       </div>
       <p class="small muted">Bauen nur auf kompletten Vierteln, gleichmäßig verteilt (max. 4 Häuser, dann Hotel).
-      Beleihen bringt sofort Geld, das Feld bringt dann aber keine Miete.</p>
+      Beleihen bringt sofort Geld, das Feld bringt dann aber keine Miete.
+      Fehlt dir eine Straße, kannst du sie im eigenen Zug abkaufen.</p>
+      ${this.tradeHTML()}
       ${this.manageHTML()}`;
   }
 
@@ -935,6 +972,20 @@ export class UI {
     } else if (pd.type === 'choice') {
       this.showModal(`${pd.deck === 'chance' ? '❓' : '📰'} ${esc(pd.title)}`, `<div class="cardbig deck-${pd.deck}"><p>${esc(pd.text)}</p></div>`,
         pd.options.map((o, i) => ({ label: esc(o.label), cls: i === 0 ? 'primary' : '', disabled: o.ok === false, onClick: R(o.id) })), false);
+    } else if (pd.type === 'offer') {
+      const f = FIELDS[pd.fi];
+      const b = g.P[pd.buyer];
+      const done = g.completesFor(pd.fi, pd.buyer);
+      this.showModal(`🤝 Angebot von ${esc(b.short)}`, `
+        ${this.fieldCardHTML(pd.fi)}
+        <p><b>${b.emoji} ${esc(b.name)}</b> möchte <b>${esc(f.name)}</b> für <b class="good">${money(pd.price)}</b> kaufen
+        (${Math.round((pd.price / g.propValue(pd.fi)) * 100)} % des Werts).</p>
+        ${done ? `<p class="small bad">Damit hätte ${esc(b.short)} das Viertel ${esc(GROUPS[f.group].name)} komplett und könnte bauen.</p>` : ''}
+        <p class="small muted">Dein Bargeld: ${money(p.cash)}</p>`,
+      [
+        { label: 'Ablehnen', onClick: R('decline') },
+        { label: `Verkaufen für ${money(pd.price)}`, cls: 'primary', onClick: R('accept') },
+      ], false);
     } else if (pd.type === 'debt') {
       this.showDebt();
     }
@@ -1044,7 +1095,14 @@ export class UI {
     let head = owner < 0 ? `<p>Frei · Kaufpreis <b>${money(g.buyPrice(fi, 0))}</b></p>`
       : `<p>Besitzer: <b>${g.P[owner].emoji} ${esc(g.P[owner].name)}</b>${pr.mortgaged ? ' · <span class="bad">beliehen</span>' : ''}${g.isProtected(fi) ? ' · 🛡️ geschützt' : ` · Übernahme möglich für ${money(g.takeoverPrice(fi))}`}</p>`;
     if (owner >= 0) head += `<p>Aktuelle Miete: <b>${money(g.rentOf(fi))}</b> ${pr.level ? houseIcons(pr.level) : ''}</p>`;
-    this.showModal(`${esc(f.name)}`, `${this.fieldCardHTML(fi)}${head}${owner === 0 ? this.propRowHTML(fi) : ''}`);
+    let trade = '';
+    if (owner > 0 && g.canTrade(fi, 0)) {
+      const price = g.askPrice(fi, 0);
+      const ok = g.canHumanTrade() && g.P[0].cash >= price;
+      trade = `<div class="proprow"><div class="pinfo"><div class="pn">🤝 Abkaufen</div><div class="pd">${g.canHumanTrade() ? `${esc(g.P[owner].short)} verkauft für ${money(price)}` : 'nur in deinem Zug'}</div></div>
+        <div class="pbtn"><button class="btn small primary" data-act="trade" data-fi="${fi}" ${ok ? '' : 'disabled'}>Kaufen ${short(price)} €</button></div></div>`;
+    } else if (owner > 0) trade = '<p class="small muted">Komplettes Viertel – nicht verkäuflich.</p>';
+    this.showModal(`${esc(f.name)}`, `${this.fieldCardHTML(fi)}${head}${owner === 0 ? this.propRowHTML(fi) : trade}`);
     this.fieldOpen = fi;
   }
 
@@ -1054,7 +1112,7 @@ export class UI {
       <p>🎲 <b>Dein Zug:</b> Würfeln, auf freien Feldern entscheiden, ob du kaufst. Bei einem Pasch würfelst du nochmal (dreimal Pasch = Finanzamt). Danach bauen/beleihen und „Zug beenden“.</p>
       <p>🏠 <b>Bauen:</b> Wer ein komplettes Viertel besitzt, kassiert doppelte Miete und darf gleichmäßig Häuser bauen – bis zu 4 Häuser, dann ein Hotel.</p>
       <p>💸 <b>Bankrott:</b> Wer eine Zahlung nicht leisten kann, muss Häuser verkaufen oder Grundstücke beleihen – reicht das nicht, ist er raus. Seine Grundstücke werden wieder frei.</p>
-      <p>🤝 <b>Übernahmen:</b> Landest du auf einem fremden Feld, dessen Viertel nicht komplett ist, darfst du es für 160 % übernehmen.</p>
+      <p>🤝 <b>Handel:</b> Fehlt dir eine Straße, kauf sie im eigenen Zug ab (Tab „Besitz“ oder Feld anklicken). Gegner machen dir auch Angebote. Landest du auf einem fremden Feld, gibt es ein günstigeres Übernahmeangebot (160 %).</p>
       <p>🃏 <b>Karten:</b> Wer hinten liegt, zieht öfter gute Karten. Manche Karten lassen dich entscheiden.</p>
       <p>📈 <b>Mietspiegel:</b> Ab Runde 25 steigen alle Mieten jede Runde um 4 % – jede Partie findet ein Ende.</p>
       <p>🚀 <b>Rebirth:</b> Bist du als Letzte*r übrig, ziehst du in eine größere Stadt (Preise ×2,5) und bekommst Rebirth-Punkte für dauerhafte Vorteile.</p>
