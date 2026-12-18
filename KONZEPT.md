@@ -239,14 +239,41 @@ Offline läuft dieselbe Engine im „silent“-Modus, ohne Animationen und Log.
 7. **Balancing**: Headless-Simulation über tausende Runden (Führungswechsel, kein NaN, Schulden im Rahmen)
 8. **Deployment** auf GitHub Pages
 
-### 8.4 Balancing-Ergebnisse (tools/sim.mjs, 10 Partien à 2500 Runden)
+### 8.4 3D-Ansicht & Kameraregie
+* **Three.js** (lokal eingebunden unter `js/vendor/`, MIT-Lizenz), wird nur geladen, wenn 3D aktiv ist.
+  Ohne WebGL schaltet das Spiel automatisch auf das 2D-Brett um.
+* **Brett**: 40 Felder als 3D-Kacheln mit dynamisch gezeichneten Beschriftungen (Name, Preis/Miete,
+  Besitzerfarbe), Farbbänder pulsieren bei Sektorboom, Holzsockel auf grünem Spieltisch, Schatten.
+* **Frei drehbar** (Maus/Touch): drehen, zoomen, verschieben; Knöpfe für ⟲/⟳ 90° drehen,
+  Draufsicht und Übersicht. Klick auf ein Feld öffnet die Details.
+* **Figuren-Modelle**: Unternehmer-Figur (Gold), Zylinder, Aktenkoffer, Sonnenhut, jeweils mit
+  Plakette über dem Kopf. Sie hüpfen Feld für Feld, der aktive Spieler hat einen pulsierenden Ring.
+* **Gebäude-Modelle** je Stufe: Fahne (gekauft) → Kiosk → Laden → Wohnhaus → Bürohaus → Hotel →
+  Einkaufszentrum → Hochhaus → Wolkenkratzer → Konzernzentrale → Arkologie → leuchtende Megastrukturen.
+  Dächer in Besitzerfarbe, Wachstumsanimation beim Ausbau.
+* **3D-Würfel** rollen über das Mittelfeld und landen auf der echten Augenzahl.
+* **3D-Karten** steigen vom Chance- bzw. Stadtereignis-Stapel auf, drehen sich um und zeigen
+  Titel, Text, Spieler und ob es Glück/Pech war.
+* **Kameraregie** (abschaltbar):
+  | Ereignis | Kamerafahrt |
+  |---|---|
+  | Würfeln | folgt der ziehenden Figur (eigene Züge näher, NPCs weiter) |
+  | Karte gezogen | Nahaufnahme der aufgedeckten Karte, Spiel pausiert kurz |
+  | Kauf / Übernahme | Schwenk auf das Grundstück |
+  | Stadtfest-Gewinn | Schwenk auf das Stadtfest |
+  | Neue Stadtstufe | Rundflug um das Brett |
+  | Hohes Tempo (≥ 5×) | ruhige, langsam kreisende Übersicht |
+  Aufnahmen starten erst, wenn die Figur angekommen ist. Karten haben Vorrang vor Kaufschwenks.
+  Wer selbst dreht oder zoomt, hat 7 s lang die Kamera für sich.
+
+### 8.5 Balancing-Ergebnisse (tools/sim.mjs, 10 Partien à 2500 Runden)
 * Ø 120–135 Führungswechsel je Partie
 * Ø 40–60-mal arbeitet sich der Letzte wieder in die Top 2
 * 70–120 Übernahmen je Spieler, alle Spieler behalten Grundstücke
 * Schulden max. ~50 % des Vermögens, keine Spirale, keine NaN-Werte
 * 3000 Runden werden in < 1 s simuliert (wichtig für den Offline-Fortschritt)
 
-### 8.5 Ideen für später
+### 8.6 Ideen für später
 * Aktienmarkt auf die Viertel
 * Mehrere Städte gleichzeitig / Stadt-spezifische Boni
 * Echte Mehrspieler-Partien (z. B. über WebRTC)

@@ -352,3 +352,52 @@ textarea { width: 100%; min-height: 80px; background: #0f1724; color: var(--text
 .ticker { display: flex; flex-direction: column; gap: .15em; font-size: .78em; color: var(--muted); width: min(30em, 95%); min-height: 3.6em; }
 .ticker div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ticker div:first-child { color: var(--text); }
+
+/* ---------- 3D-Ansicht ---------- */
+.board-wrap { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.viewswitch { display: flex; justify-content: flex-end; }
+.board.hidden3d { display: none; }
+.stage3d {
+  position: relative; width: var(--bs); height: var(--bs);
+  border-radius: 14px; overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .5), 0 0 0 1px var(--line);
+  background: #0d1522; touch-action: none;
+}
+.stage3d.hidden { display: none; }
+.stage3d canvas { display: block; width: 100%; height: 100%; }
+.hud3d-cam { position: absolute; top: 10px; right: 10px; display: flex; gap: 5px; z-index: 3; }
+.hud3d-cam .btn { background: rgba(22, 33, 50, .8); backdrop-filter: blur(4px); }
+.hud3d-cam .btn.on { background: #1f6f4f; }
+.hud3d-hint { position: absolute; top: 12px; left: 12px; font-size: 11px; color: rgba(232, 238, 248, .7); z-index: 3; max-width: 44%; pointer-events: none; transition: opacity 1s; background: rgba(13,21,34,.6); padding: 4px 8px; border-radius: 6px; }
+.hud3d-hint.fade { opacity: 0; }
+.hud3d { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 3; pointer-events: none; }
+
+/* Mittelfeld als HUD-Leiste über der 3D-Szene */
+.hud3d .center {
+  pointer-events: auto;
+  margin: 0; padding: 10px 12px; font-size: 13px;
+  background: rgba(13, 21, 34, .78); backdrop-filter: blur(6px);
+  border: 1px solid var(--line); border-radius: 12px;
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas:
+    "city controls" "econ speed" "turn booms" "ticker ticker";
+  gap: 4px 12px; align-items: center; justify-items: start; text-align: left;
+}
+.hud3d .center .brand, .hud3d .center .dice-row, .hud3d .center .cardview { display: none; }
+.hud3d .center .cityline { grid-area: city; font-size: 13px; }
+.hud3d .center .econline { grid-area: econ; justify-content: flex-start; gap: 12px; font-size: 12px; }
+.hud3d .center .turninfo { grid-area: turn; font-size: 13px; min-height: 0; }
+.hud3d .center .controls { grid-area: controls; justify-self: end; }
+.hud3d .center .speed { grid-area: speed; justify-self: end; }
+.hud3d .center .booms { grid-area: booms; justify-self: end; min-height: 0; font-size: 11px; }
+.hud3d .center .ticker { grid-area: ticker; width: 100%; min-height: 0; font-size: 11px; }
+.hud3d .center .ticker div:nth-child(n+3) { display: none; }
+
+@media (max-width: 560px) {
+  .stage3d { height: calc(var(--bs) * 1.25); }
+  .hud3d-hint { display: none; }
+  .hud3d .center { grid-template-columns: 1fr; grid-template-areas: "city" "econ" "turn" "controls" "speed"; justify-items: center; text-align: center; }
+  .hud3d .center .controls, .hud3d .center .speed { justify-self: center; }
+  .hud3d .center .booms, .hud3d .center .ticker, .hud3d .center .cityline { display: none; }
+  .hud3d .center { padding: 6px 8px; gap: 3px; }
+  .hud3d .center .btn { padding: .3em .7em; }
+}
