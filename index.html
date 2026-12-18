@@ -7,6 +7,7 @@
   <meta name="description" content="Würfeln, kaufen, ausbauen – ein Brettspiel-Wirtschaftsspiel als Idle-Game, das nie endet.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙️</text></svg>">
   <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
 </head>
 <body>
   <header class="topbar">
@@ -46,6 +47,20 @@
           <div class="ticker" id="ticker"></div>
         </div>
         <div id="tokens" class="tokens"></div>
+      </div>
+      <div id="stage3d" class="stage3d hidden">
+        <div class="hud3d-cam">
+          <button class="btn small" data-cam="cine" title="Automatische Kamerafahrten zu Würfen, Karten und Käufen">🎥 Regie</button>
+          <button class="btn small" data-cam="left" title="Brett nach links drehen">⟲</button>
+          <button class="btn small" data-cam="right" title="Brett nach rechts drehen">⟳</button>
+          <button class="btn small" data-cam="top" title="Draufsicht">⬇</button>
+          <button class="btn small" data-cam="overview" title="Übersicht">🗺️</button>
+        </div>
+        <div class="hud3d-hint" id="hint3d">🖱️ Ziehen: drehen · Scrollen: zoomen · Rechtsklick: verschieben · Feld anklicken: Details</div>
+        <div id="hud3d" class="hud3d"></div>
+      </div>
+      <div class="viewswitch">
+        <button class="btn small" id="btnView" title="Zwischen 3D- und 2D-Ansicht wechseln">🧊 3D</button>
       </div>
     </section>
 

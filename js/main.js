@@ -29,7 +29,15 @@ class App {
   setGame(game) {
     this.game = game;
     this.acc = 0;
+    this.holdUntil = 0;
     this.ui.attach(game);
+    this.ui.applyView();
+  }
+
+  // Kurze Spielpause für Kamerafahrten (z. B. gezogene Karte)
+  hold(ms) {
+    if (!ms || this.game.silent) return;
+    this.holdUntil = Math.max(this.holdUntil || 0, Date.now() + ms);
   }
 
   turnMs(speed = this.game.s.settings.speed) {
@@ -47,7 +55,9 @@ class App {
       this.catchUp(dt);
       return;
     }
-    if (!this.paused && !g.s.pending) {
+    const holding = now < (this.holdUntil || 0);
+    if (holding) this.acc = 0;
+    if (!this.paused && !g.s.pending && !holding) {
       const humanWaits = g.isHumanTurn() && !g.s.settings.autoRoll;
       if (humanWaits) {
         this.acc = 0;
@@ -55,7 +65,7 @@ class App {
         this.acc += dt;
         const tm = this.turnMs();
         let steps = 0;
-        while (this.acc >= tm && steps < 25 && !g.s.pending) {
+        while (this.acc >= tm && steps < 25 && !g.s.pending && Date.now() >= (this.holdUntil || 0)) {
           if (g.isHumanTurn() && !g.s.settings.autoRoll) { this.acc = 0; break; }
           g.step();
           this.acc -= tm;
@@ -74,7 +84,7 @@ class App {
 
   manualRoll() {
     const g = this.game;
-    if (this.paused || this.offlineRunning || g.s.pending || !g.isHumanTurn()) return;
+    if (this.paused || this.offlineRunning || g.s.pending || !g.isHumanTurn() || Date.now() < (this.holdUntil || 0)) return;
     g.step();
     this.acc = 0;
     this.ui.render(true);

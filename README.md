@@ -9,6 +9,8 @@ Es ist als **Idle-Game** gebaut und endet nie:
 - **Stadtstufen**: Dorf → Kleinstadt → … → Kosmopolis, jede Stufe schaltet höhere Gebäude frei
 - **Prestige**: „Neue Stadt gründen“ bringt Sterne für dauerhafte Upgrades
 - **Offline-Fortschritt**: Die verpasste Zeit wird beim nächsten Öffnen echt simuliert
+- **3D-Spielbrett** (Three.js), frei drehbar, mit Figuren- und Gebäudemodellen, 3D-Würfeln und -Karten
+- **Kamerafahrten** zu Würfen, gezogenen Karten, Käufen und neuen Stadtstufen (abschaltbar, 2D-Ansicht weiterhin verfügbar)
 - 3 NPCs mit eigener Persönlichkeit, Autopilot oder manuelles Spiel, 1× bis 10× Tempo
 
 Das komplette Konzept mit Wirtschaftskreislauf, Formeln und Umsetzungsplan steht in **[KONZEPT.md](KONZEPT.md)**.
@@ -45,5 +47,7 @@ Alle Balancing-Werte stehen in `js/config.js` (`BAL`).
 | `js/game.js` | Spiel-Engine ohne DOM (auch in Node lauffähig) |
 | `js/cards.js` | Karten und gewichtetes Ziehen |
 | `js/ai.js` | Entscheidungen von NPCs und Autopilot |
-| `js/ui.js` | Darstellung |
+| `js/ui.js` | Darstellung (2D, Panels, Dialoge) |
+| `js/board3d.js` | 3D-Brett, Modelle, Würfel, Karten, Kameraregie |
+| `js/vendor/` | Three.js 0.187 (minifiziert, MIT-Lizenz) |
 | `js/main.js` | Spielschleife, Speichern, Offline-Simulation |

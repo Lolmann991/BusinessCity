@@ -49,6 +49,7 @@ export class UI {
 
   attach(game) {
     game.on((t, d) => this.onEvent(t, d));
+    if (this.b3d) this.b3d.attach(game);
     this.sig = {};
     this.buildPlayers();
     this.buildTokens();
@@ -134,9 +135,57 @@ export class UI {
       }
       if (e.code === 'Escape' && this.modalDismissable) this.closeModal();
     });
+    $('btnView').addEventListener('click', () => {
+      const s = this.g.s.settings;
+      s.view3d = !s.view3d;
+      this.applyView();
+      this.app.save();
+    });
+    document.querySelector('.hud3d-cam').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-cam]');
+      if (!b || !this.b3d) return;
+      if (b.dataset.cam === 'cine') {
+        const s = this.g.s.settings;
+        s.cinematic = !s.cinematic;
+        this.toast(s.cinematic ? '🎥 Kamerafahrten an: Die Kamera folgt Würfen, Karten und Käufen.' : '🎥 Kamerafahrten aus: freie Kamera.');
+        if (s.cinematic) this.b3d.view('overview');
+        this.app.save();
+      } else this.b3d.view(b.dataset.cam);
+      this.render(true);
+    });
     $('modal').addEventListener('click', (e) => {
       if (e.target.id === 'modal' && this.modalDismissable) this.closeModal();
     });
+  }
+
+  // ---------- 2D / 3D ----------
+  async applyView() {
+    const want3d = !!this.g.s.settings.view3d;
+    if (want3d && !this.b3d) {
+      try {
+        const mod = await import('./board3d.js');
+        if (!mod.webglAvailable()) throw new Error('WebGL nicht verfügbar');
+        this.b3d = new mod.Board3D(this.app, $('stage3d'));
+        this.b3d.attach(this.g);
+      } catch (e) {
+        console.warn('3D-Ansicht nicht verfügbar:', e);
+        this.g.s.settings.view3d = false;
+        this.no3d = true;
+        this.toast('3D-Ansicht wird von diesem Browser nicht unterstützt – 2D-Ansicht aktiv.', 'bad');
+        return this.applyView();
+      }
+    }
+    const on = want3d && !!this.b3d;
+    $('stage3d').classList.toggle('hidden', !on);
+    $('board').classList.toggle('hidden3d', on);
+    const center = $('center');
+    if (on) $('hud3d').appendChild(center);
+    else $('board').insertBefore(center, $('tokens'));
+    if (this.b3d) this.b3d.setVisible(on);
+    $('btnView').textContent = on ? '🗺️ 2D-Ansicht' : '🧊 3D-Ansicht';
+    $('btnView').disabled = !!this.no3d;
+    if (!on) requestAnimationFrame(() => this.placeAllTokens());
+    this.render(true);
   }
 
   // ---------- Events aus der Engine ----------
@@ -354,6 +403,8 @@ export class UI {
     setText(auto, s.settings.autoRoll ? '🔁 Auto: an' : '🔁 Auto: aus');
     setText($('btnPause'), paused ? '▶️' : '⏸️');
     $('btnPause').classList.toggle('on', paused);
+    const cine = document.querySelector('.hud3d-cam [data-cam="cine"]');
+    if (cine) cine.classList.toggle('on', !!s.settings.cinematic);
     document.querySelectorAll('#speedBtns button').forEach((b) => b.classList.toggle('active', Number(b.dataset.speed) === s.settings.speed));
 
     const booms = s.booms.map((b) => `<span class="chip ${b.mult > 1 ? 'good' : 'bad'}">${b.mult > 1 ? '📈' : '📉'} ${GROUPS[b.group].name} ×${String(b.mult).replace('.', ',')} · ${b.rounds} R</span>`).join('');
@@ -649,7 +700,10 @@ export class UI {
     const sw = (k, label, desc) => `<div class="opt"><div><div>${label}</div><div class="small muted">${desc}</div></div>
       <label class="switch"><input type="checkbox" data-set="${k}"><span></span></label></div>`;
     box.innerHTML = `
-      <h3>Autopilot</h3>
+      <h3>Ansicht</h3>
+      ${sw('view3d', '3D-Spielbrett', 'Dreidimensionales Brett mit Modellen; frei drehbar')}
+      ${sw('cinematic', 'Kamerafahrten', 'Kamera folgt Würfen, gezogenen Karten und Käufen (kurze Spielpause)')}
+      <h3 style="margin-top:14px">Autopilot</h3>
       ${sw('autoRoll', 'Automatisch würfeln', 'Idle-Modus: deine Züge laufen von selbst')}
       ${sw('autoBuy', 'Automatisch kaufen', 'Sonst fragt das Spiel bei jedem freien Grundstück')}
       ${sw('autoTakeover', 'Automatisch übernehmen', 'Sonst fragt das Spiel bei Übernahme-Gelegenheiten')}
@@ -670,6 +724,7 @@ export class UI {
       const s = this.g.s.settings;
       if (e.target.type === 'checkbox') s[k] = e.target.checked;
       else s[k] = Number(e.target.value) / 100;
+      if (k === 'view3d') this.applyView();
       this.app.save();
       this.render(true);
     });

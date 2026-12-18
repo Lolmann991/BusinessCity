@@ -18,7 +18,10 @@ export function newMeta() {
 }
 
 export function defaultSettings() {
-  return { autoRoll: true, speed: 1, autoBuy: true, autoBuild: true, autoTakeover: true, reservePct: 0.2 };
+  return {
+    autoRoll: true, speed: 1, autoBuy: true, autoBuild: true, autoTakeover: true, reservePct: 0.2,
+    view3d: true, cinematic: true,
+  };
 }
 
 export function upgradeLevel(meta, id) {
