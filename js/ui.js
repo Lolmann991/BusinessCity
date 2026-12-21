@@ -8,9 +8,15 @@ import { upgradeLevel, upgradeCost, offlineHours, cityName } from './game.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+const isDark = (hex) => {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 140;
+};
+
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 
-export const houseIcons = (l) => (l >= 5 ? '🏨' : '🏠'.repeat(l));
+// Häuser/Hotel als kleine Formen (CSS)
+export const houseHTML = (l) => (l >= 5 ? '<i class="ht"></i>' : '<i class="hs"></i>'.repeat(l));
 
 function gridPos(i) {
   if (i === 0) return { r: 11, c: 11, side: 'b', corner: true };
@@ -87,7 +93,7 @@ export class UI {
           <div class="fname">${esc(f.name)}</div>
           <div class="fsub"></div>
         </div>
-        <div class="owner"></div>`;
+        <div class="own"></div><div class="owner"></div>`;
       el.addEventListener('click', () => this.showFieldInfo(i));
       board.appendChild(el);
       this.fieldEls[i] = el;
@@ -115,6 +121,12 @@ export class UI {
       if (b) this.app.action(b.dataset.act);
     });
     $('btnPause').addEventListener('click', () => { this.app.togglePause(); this.render(true); });
+    document.querySelector('.tools').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-open]');
+      if (b) this.openDrawer(b.dataset.open);
+    });
+    $('drawerClose').addEventListener('click', () => this.closeDrawer());
+    $('drawerShade').addEventListener('click', () => this.closeDrawer());
     $('speedBtns').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-speed]');
       if (!b) return;
@@ -134,7 +146,9 @@ export class UI {
         e.preventDefault();
         this.app.primaryAction();
       }
-      if (e.code === 'Escape' && this.modalDismissable) this.closeModal();
+      if (e.code === 'Escape') {
+        if (this.isModalOpen()) { if (this.modalDismissable) this.closeModal(); } else if (this.drawerOpen) this.closeDrawer();
+      }
     });
     $('btnView').addEventListener('click', () => {
       const s = this.g.s.settings;
@@ -159,12 +173,32 @@ export class UI {
     });
   }
 
-  selectTab(tab) {
+  selectTab(tab, open = true) {
+    if (open && !this.drawerOpen) { this.openDrawer(tab); return; }
     this.activeTab = tab;
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.id === `tab-${tab}`));
     this.sig = { ...this.sig, props: null, prestige: null };
     this.render(true);
+  }
+
+  openDrawer(tab) {
+    if (tab) this.selectTab(tab, false);
+    this.drawerOpen = true;
+    $('drawer').classList.add('open');
+    $('drawer').setAttribute('aria-hidden', 'false');
+    $('drawerShade').classList.remove('hidden');
+    document.querySelectorAll('.tools [data-open]').forEach((b) => b.classList.toggle('on', b.dataset.open === this.activeTab));
+    this.sig = { ...this.sig, props: null, prestige: null };
+    this.render(true);
+  }
+
+  closeDrawer() {
+    this.drawerOpen = false;
+    $('drawer').classList.remove('open');
+    $('drawer').setAttribute('aria-hidden', 'true');
+    $('drawerShade').classList.add('hidden');
+    document.querySelectorAll('.tools [data-open]').forEach((b) => b.classList.remove('on'));
   }
 
   // ---------- 2D / 3D ----------
@@ -191,7 +225,8 @@ export class UI {
     if (on) $('hud3d').appendChild(center);
     else $('board').insertBefore(center, $('tokens'));
     if (this.b3d) this.b3d.setVisible(on);
-    $('btnView').textContent = on ? '🗺️ 2D-Ansicht' : '🧊 3D-Ansicht';
+    $('table').classList.toggle('mode3d', on);
+    $('btnView').textContent = on ? '2D' : '3D';
     $('btnView').disabled = !!this.no3d;
     if (!on) requestAnimationFrame(() => this.placeAllTokens());
     this.render(true);
@@ -276,7 +311,7 @@ export class UI {
     const label = money(d.amount);
     if (typeof d.from === 'number') this.floatText(d.from, `−${label}`, 'bad');
     if (typeof d.to === 'number') this.floatText(d.to, `+${label}`, 'good');
-    if (layer.childElementCount > 24) return;
+    if (layer.childElementCount > 24 || this.is3d) return;
     const n = Math.min(4, 1 + Math.floor(Math.log10(Math.max(10, d.amount / this.g.mult)) - 1));
     for (let k = 0; k < n; k++) {
       const el = document.createElement('div');
@@ -324,13 +359,13 @@ export class UI {
   showCard(c, animate) {
     const el = $('cardView');
     if (!c) {
-      el.className = 'cardview';
-      el.innerHTML = '<div class="cw">Chance- und Stadtereignis-Karten erscheinen hier.</div>';
+      el.className = 'cardview empty';
+      el.innerHTML = '';
       return;
     }
     const p = this.g.P[c.pi];
     el.className = `cardview ${c.kind} deck-${c.deck}`;
-    el.innerHTML = `<div class="cw">${c.deck === 'chance' ? '❓ Chance' : '📰 Stadtereignis'} · ${p.emoji} ${esc(p.short)}</div>
+    el.innerHTML = `<div class="cw">${c.deck === 'chance' ? 'Chance' : 'Stadtereignis'} · ${p.emoji} ${esc(p.short)}</div>
       <div class="ct">${esc(c.title)}</div><div>${esc(c.text)}</div>`;
     if (animate) {
       el.classList.remove('show');
@@ -398,7 +433,7 @@ export class UI {
     this.renderPlayers();
     if (force || now - this.lastSlow > 400) {
       this.lastSlow = now;
-      this.renderTab();
+      if (this.drawerOpen) this.renderTab();
       this.renderTop();
       if (this.debtOpen) this.renderDebt();
     }
@@ -406,7 +441,7 @@ export class UI {
 
   renderTop() {
     const s = this.g.s;
-    setText($('topCity'), `Stadt ${s.level}: ${s.cityName} (${citySize(s.level)})`);
+    setText($('topCity'), `Stadt ${s.level} · ${s.cityName} · ${citySize(s.level)}`);
     setText($('topStars'), `🚀 ${fmt(s.meta.rp)} RP`);
   }
 
@@ -424,9 +459,9 @@ export class UI {
         el.classList.toggle('mine', pr.owner === 0);
         setText(sub, owned ? (pr.mortgaged ? 'beliehen' : short(g.rentOf(fi)) + ' €') : short(g.buyPrice(fi, 0)) + ' €');
         const ow = el.querySelector('.owner');
-        if (owned && ow._o !== pr.owner) { ow.style.background = g.P[pr.owner].color; ow.textContent = g.P[pr.owner].emoji; ow._o = pr.owner; }
-        const hs = el.querySelector('.houses');
-        if (hs) setText(hs, houseIcons(pr.level));
+        if (owned && ow._o !== pr.owner) { el.style.setProperty('--oc', g.P[pr.owner].color); ow.textContent = g.P[pr.owner].emoji; ow._o = pr.owner; }
+        const band = el.querySelector('.band');
+        if (band) setHTML(band, pr.mortgaged ? '' : houseHTML(pr.level));
       } else if (f.type === 'festival') {
         setText(sub, short(s.pot) + ' €');
       } else if (f.type === 'tax') {
@@ -488,7 +523,7 @@ export class UI {
       if (s.phase === 'end') {
         const tip = g.freeFields().length < 6 && !Object.keys(GROUP_FIELDS).some((grp) => grp !== 'hub' && grp !== 'util' && g.ownsGroup(0, grp))
           && Object.keys(GROUP_FIELDS).some((grp) => GROUP_FIELDS[grp].some((fi) => g.completesFor(fi, 0) && g.canTrade(fi, 0)));
-        info = tip ? '<b>Tipp:</b> Dir fehlt nur eine Straße – kauf sie im Tab „Besitz → Handel“ ab!'
+        info = tip ? '<b>Tipp:</b> Dir fehlt nur eine Straße – kauf sie über 🏠 Besitz → Handel ab!'
           : '<b>Du bist dran:</b> kaufen, bauen, handeln – dann Zug beenden.';
       }
       else if (p.jail > 0) info = `<b>Du sitzt im Finanzamt</b> (noch ${p.jail} Versuche).`;
@@ -502,28 +537,63 @@ export class UI {
       $('actions')._sig = sig;
       $('actions').innerHTML = btns.map((b) => `<button class="btn ${b.cls || ''}" data-act="${b.act}" ${b.dis ? 'disabled' : ''}>${b.label}</button>`).join('');
     }
-    setText($('btnPause'), this.app.paused ? '▶️' : '⏸️');
+    setText($('btnPause'), this.app.paused ? '▶' : '⏸');
     $('btnPause').classList.toggle('on', this.app.paused);
     const cine = document.querySelector('.hud3d-cam [data-cam="cine"]');
+    setText($('roundNo'), fmt(s.round));
     if (cine) cine.classList.toggle('on', !!s.settings.cinematic);
     document.querySelectorAll('#speedBtns button[data-speed]').forEach((b) => b.classList.toggle('active', Number(b.dataset.speed) === s.settings.speed));
-    const tick = s.log.slice(-3).reverse().map((l) => `<div>${esc(l.t)}</div>`).join('');
+    const tick = s.log.slice(-4).reverse().map((l) => `<div>${esc(l.t)}</div>`).join('');
     setHTML($('ticker'), tick);
   }
 
+  // ---------- Spielerplätze rund ums Brett ----------
   buildPlayers() {
-    const box = $('players');
-    box.innerHTML = this.g.P.map((p, i) => `
-      <div class="pcard" data-pi="${i}" style="--c:${p.color}">
-        <div class="ph"><span class="pe">${p.emoji}</span><span class="pn">${esc(p.name)}</span><span class="rank"></span></div>
-        <div class="nw"></div>
-        <div class="row"><span>Bargeld</span><b class="cash"></b></div>
-        <div class="row"><span>Besitz</span><b class="props"></b></div>
-        <div class="badges"></div>
+    this.pcards = this.g.P.map((p, i) => {
+      const box = $(`seat${i}`);
+      box.innerHTML = `
+      <div class="plate${p.human ? ' me' : ''}" data-pi="${i}" style="--c:${p.color}">
+        <div class="ph"><span class="av">${p.emoji}</span>
+          <div class="pid"><span class="pn">${esc(p.name)}</span><span class="pst"></span></div>
+          <span class="turnmark">am Zug</span></div>
+        <div class="pm"><b class="cash"></b><span class="nw"></span></div>
+        <div class="deeds"></div>
+        <div class="pflags"></div>
         <div class="broke">BANKROTT</div>
-      </div>`).join('');
-    this.pcards = [...box.querySelectorAll('.pcard')];
-    this.pcards.forEach((el) => el.addEventListener('click', () => this.showPlayer(Number(el.dataset.pi))));
+      </div>`;
+      const el = box.firstElementChild;
+      el.addEventListener('click', (e) => {
+        const dc = e.target.closest('.dc');
+        if (dc) { this.showFieldInfo(Number(dc.dataset.fi)); return; }
+        if (i === 0) this.openDrawer('props');
+        else this.showPlayer(i);
+      });
+      return el;
+    });
+  }
+
+  deedHTML(fi) {
+    const g = this.g;
+    const f = FIELDS[fi];
+    const pr = g.s.props[fi];
+    const marks = pr.mortgaged ? '' : pr.level >= 5 ? '<b class="dt"></b>' : '<b class="dh"></b>'.repeat(pr.level);
+    const icon = f.type !== 'street' ? `<span class="ic">${f.icon}</span>` : '';
+    const tip = `${f.name} – ${pr.mortgaged ? 'beliehen' : `Miete ${money(g.rentOf(fi))}`}`;
+    return `<i class="dc${pr.mortgaged ? ' mort' : ''}" data-fi="${fi}" style="--g:${GROUPS[f.group].color}" title="${esc(tip)}">${icon}${marks}</i>`;
+  }
+
+  // Besitzkarten eines Spielers, nach Vierteln gestapelt
+  deedsHTML(pi) {
+    const g = this.g;
+    const owned = g.ownedBy(pi);
+    if (!owned.length) return `<span class="none">${pi === 0 ? 'Noch keine Grundstücke – lande auf einem freien Feld und kauf es.' : 'keine Grundstücke'}</span>`;
+    const groups = [...new Set(owned.map((fi) => FIELDS[fi].group))].sort((a, b) => GROUP_FIELDS[a][0] - GROUP_FIELDS[b][0]);
+    return groups.map((grp) => {
+      const all = GROUP_FIELDS[grp];
+      const mine = all.filter((fi) => g.s.props[fi].owner === pi);
+      const full = grp !== 'hub' && grp !== 'util' && mine.length === all.length;
+      return `<span class="dg${full ? ' full' : ''}" title="${esc(GROUPS[grp].name)}: ${mine.length}/${all.length}${full ? ' – komplett' : ''}">${mine.map((fi) => this.deedHTML(fi)).join('')}</span>`;
+    }).join('');
   }
 
   renderPlayers() {
@@ -531,24 +601,19 @@ export class UI {
     const rank = g.ranking();
     g.P.forEach((p, i) => {
       const el = this.pcards[i];
-      el.classList.toggle('active', g.s.turn === i && g.s.phase !== 'over');
+      el.classList.toggle('active', g.s.turn === i && g.s.phase !== 'over' && !p.bankrupt);
       el.classList.toggle('out', p.bankrupt);
-      const rk = el.querySelector('.rank');
       const r = rank.indexOf(i);
-      setText(rk, p.bankrupt ? `raus (R${p.out})` : `Platz ${r + 1}`);
-      rk.className = `rank r${p.bankrupt ? 9 : r}`;
-      setText(el.querySelector('.nw'), money(g.netWorth(i)));
+      const st = p.bankrupt ? `raus in Runde ${p.out}` : `<span class="r${r}">Platz ${r + 1}</span>${p.human ? '' : ` · ${g.style(i).label}`}`;
+      setHTML(el.querySelector('.pst'), st);
       setText(el.querySelector('.cash'), money(p.cash));
-      const owned = g.ownedBy(i);
-      const houses = owned.reduce((a, fi) => a + g.s.props[fi].level, 0);
-      setText(el.querySelector('.props'), `${owned.length} Felder · ${houses} 🏠`);
+      setText(el.querySelector('.nw'), `Vermögen ${money(g.netWorth(i))}`);
       const b = [];
-      if (p.jail > 0) b.push('<span class="badge bad">🏛️ Finanzamt</span>');
-      if (p.jailCards > 0) b.push(`<span class="badge good" title="Freikarte fürs Finanzamt">🎫 ${p.jailCards}</span>`);
-      const full = Object.keys(GROUP_FIELDS).filter((grp) => grp !== 'hub' && grp !== 'util' && g.ownsGroup(i, grp));
-      full.forEach((grp) => b.push(`<span class="badge" title="Komplettes Viertel: ${GROUPS[grp].name}"><i class="dot" style="background:${GROUPS[grp].color}"></i>${GROUPS[grp].name}</span>`));
-      if (!p.human && !p.bankrupt) b.push(`<span class="badge">${g.style(i).label}</span>`);
-      setHTML(el.querySelector('.badges'), b.join(''));
+      if (p.jail > 0) b.push('<span class="flag bad">🏛️ Finanzamt</span>');
+      if (p.jailCards > 0) b.push(`<span class="flag good" title="Freikarte fürs Finanzamt">🎫 ${p.jailCards}</span>`);
+      setHTML(el.querySelector('.pflags'), b.join(''));
+      setHTML(el.querySelector('.deeds'), this.deedsHTML(i));
+      el.classList.toggle('many', g.ownedBy(i).length > 12);
     });
   }
 
@@ -616,7 +681,7 @@ export class UI {
     const btn = (act, label, ok, title) => `<button class="btn small" data-act="${act}" data-fi="${fi}" ${ok ? '' : 'disabled'} title="${title}">${label}</button>`;
     const street = f.type === 'street';
     return `<div class="proprow${pr.mortgaged ? ' mort' : ''}" data-fi="${fi}">
-      <div class="pinfo"><div class="pn">${esc(f.name)} <span class="hs">${houseIcons(pr.level)}</span></div>
+      <div class="pinfo"><div class="pn">${esc(f.name)} ${houseHTML(pr.level)}</div>
         <div class="pd">${pr.mortgaged ? 'beliehen – keine Miete' : `Miete <b>${money(g.rentOf(fi))}</b>`}</div></div>
       <div class="pbtn">
         ${street ? btn('build', `🏠+ ${short(g.houseCost(fi, 0))}`, g.canBuild(fi, 0), pr.level >= 4 ? 'Hotel bauen' : 'Haus bauen (gleichmäßig im Viertel)') : ''}
@@ -667,7 +732,7 @@ export class UI {
         <span>Immobilienwert</span><span>${money(g.propertyValue(0))}</span>
         <span>Offline-Mieten je Stunde</span><span>${money(g.offlinePerHour(0))}</span>
       </div>
-      <p class="small muted">Bauen nur auf kompletten Vierteln, gleichmäßig verteilt (max. 4 Häuser, dann Hotel).
+      <p class="note">Bauen nur auf kompletten Vierteln, gleichmäßig verteilt (max. 4 Häuser, dann Hotel).
       Beleihen bringt sofort Geld, das Feld bringt dann aber keine Miete.
       Fehlt dir eine Straße, kannst du sie im eigenen Zug abkaufen.</p>
       ${this.tradeHTML()}
@@ -925,7 +990,7 @@ export class UI {
         <span>beide Versorger</span><span>${BAL.utilMult[1]}× Augenzahl × ${fmt(g.mult)}</span>
         <span>Hypothek</span><span>${money(g.mortgageValue(fi))}</span></div>`;
     }
-    return `<div class="deedcard"><div class="deedhead" style="background:${color}">
+    return `<div class="deedcard"><div class="deedhead${isDark(color) ? ' dark' : ''}" style="background:${color}">
       <small>${esc(GROUPS[f.group].name)}</small><b>${esc(f.name)}</b></div>${table}</div>`;
   }
 
@@ -949,7 +1014,7 @@ export class UI {
         { label: 'Nicht kaufen', onClick: R('skip') },
         { label: `Kaufen für ${money(pd.price)}`, cls: 'primary', onClick: R('buy'), disabled: p.cash < pd.price },
       ], false);
-      if (p.cash < pd.price) $('modalBody').insertAdjacentHTML('beforeend', '<p class="small muted">Zu wenig Bargeld – beleihe oder verkaufe erst etwas im Tab „Besitz“, oder verzichte.</p>');
+      if (p.cash < pd.price) $('modalBody').insertAdjacentHTML('beforeend', '<p class="small muted">Zu wenig Bargeld – beleihe oder verkaufe erst etwas unter 🏠 Besitz, oder verzichte.</p>');
     } else if (pd.type === 'takeover') {
       const f = FIELDS[pd.fi];
       this.showModal(`🤝 ${esc(f.name)} übernehmen?`, `
@@ -1074,7 +1139,10 @@ export class UI {
         ${p.human ? '' : `<span>Spielweise</span><span>${g.style(pi).label}</span>`}
         <span>Mieten kassiert / gezahlt</span><span>${short(p.stats.rentIn)} / ${short(p.stats.rentOut)}</span>
       </div>
-      <div class="chips">${owned.map((fi) => `<span class="chip" style="border-color:${GROUPS[FIELDS[fi].group].color}">${esc(FIELDS[fi].name)} ${houseIcons(g.s.props[fi].level)}${g.s.props[fi].mortgaged ? ' (beliehen)' : ''}</span>`).join('') || '<span class="muted">keine</span>'}</div>`);
+      <div class="pdeeds"><div class="deeds">${this.deedsHTML(pi)}</div></div>
+      <div class="chips">${owned.map((fi) => `<span class="chip" style="border-left-color:${GROUPS[FIELDS[fi].group].color}">${esc(FIELDS[fi].name)}${g.s.props[fi].mortgaged ? ' (beliehen)' : ''}</span>`).join('') || '<span class="muted">keine</span>'}</div>
+      <p class="small muted">Karte anklicken für Details${pi ? ' und zum Abkaufen' : ''}.</p>`);
+    $('modalBody').querySelectorAll('.pdeeds .dc').forEach((el) => el.addEventListener('click', () => this.showFieldInfo(Number(el.dataset.fi))));
   }
 
   showFieldInfo(fi) {
@@ -1094,7 +1162,7 @@ export class UI {
     const owner = pr.owner;
     let head = owner < 0 ? `<p>Frei · Kaufpreis <b>${money(g.buyPrice(fi, 0))}</b></p>`
       : `<p>Besitzer: <b>${g.P[owner].emoji} ${esc(g.P[owner].name)}</b>${pr.mortgaged ? ' · <span class="bad">beliehen</span>' : ''}${g.isProtected(fi) ? ' · 🛡️ geschützt' : ` · Übernahme möglich für ${money(g.takeoverPrice(fi))}`}</p>`;
-    if (owner >= 0) head += `<p>Aktuelle Miete: <b>${money(g.rentOf(fi))}</b> ${pr.level ? houseIcons(pr.level) : ''}</p>`;
+    if (owner >= 0) head += `<p>Aktuelle Miete: <b>${money(g.rentOf(fi))}</b> ${pr.level ? `<span class="hsw">${houseHTML(pr.level)}</span>` : ''}</p>`;
     let trade = '';
     if (owner > 0 && g.canTrade(fi, 0)) {
       const price = g.askPrice(fi, 0);
@@ -1112,12 +1180,13 @@ export class UI {
       <p>🎲 <b>Dein Zug:</b> Würfeln, auf freien Feldern entscheiden, ob du kaufst. Bei einem Pasch würfelst du nochmal (dreimal Pasch = Finanzamt). Danach bauen/beleihen und „Zug beenden“.</p>
       <p>🏠 <b>Bauen:</b> Wer ein komplettes Viertel besitzt, kassiert doppelte Miete und darf gleichmäßig Häuser bauen – bis zu 4 Häuser, dann ein Hotel.</p>
       <p>💸 <b>Bankrott:</b> Wer eine Zahlung nicht leisten kann, muss Häuser verkaufen oder Grundstücke beleihen – reicht das nicht, ist er raus. Seine Grundstücke werden wieder frei.</p>
-      <p>🤝 <b>Handel:</b> Fehlt dir eine Straße, kauf sie im eigenen Zug ab (Tab „Besitz“ oder Feld anklicken). Gegner machen dir auch Angebote. Landest du auf einem fremden Feld, gibt es ein günstigeres Übernahmeangebot (160 %).</p>
+      <p>🤝 <b>Handel:</b> Fehlt dir eine Straße, kauf sie im eigenen Zug ab (🏠 Besitz, Besitzkarte oder Feld anklicken). Gegner machen dir auch Angebote. Landest du auf einem fremden Feld, gibt es ein günstigeres Übernahmeangebot (160 %).</p>
       <p>🃏 <b>Karten:</b> Wer hinten liegt, zieht öfter gute Karten. Manche Karten lassen dich entscheiden.</p>
       <p>📈 <b>Mietspiegel:</b> Ab Runde 25 steigen alle Mieten jede Runde um 4 % – jede Partie findet ein Ende.</p>
       <p>🚀 <b>Rebirth:</b> Bist du als Letzte*r übrig, ziehst du in eine größere Stadt (Preise ×2,5) und bekommst Rebirth-Punkte für dauerhafte Vorteile.</p>
       <p>🌙 <b>Idle:</b> Während du weg bist, kassierst du einen Teil deiner Mieten.</p>
-      <p class="small muted">Tipp: Felder anklicken zeigt die Besitzurkunde. Leertaste = Würfeln / Zug beenden.</p>`,
+      <p>🪑 <b>Spieltisch:</b> Vor jedem Spieler liegen sein Bargeld und seine Besitzkarten. Goldener Rahmen = komplettes Viertel. Menüs findest du oben rechts.</p>
+      <p class="small muted">Tipp: Felder und Karten anklicken zeigt die Besitzurkunde. Leertaste = Würfeln / Zug beenden.</p>`,
     [{ label: 'Los geht\'s!', cls: 'primary' }]);
   }
 
